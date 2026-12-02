@@ -1491,6 +1491,24 @@ const traffic = new TRAF.Traffic({ cars, Car, ensureModel, REAL_KEYS, COLORS, pl
 const TOWN_SPAWN = (() => { const a = TOWNM.nodePos(4, 2); return { x: a.x - 1.75, z: a.z + 30, yaw: 0 }; })();
 const peds = new PEDS.Peds({ scene, world, R, dyn, cars, town, player: () => player, sayFn: sayBubble, clock: () => traffic.t, thud: (pos, sp) => { if (ac) crashSound(Math.min(8, sp * 0.4)); } });
 traffic.pedsNear = (pos, r) => peds.near(pos, r);
+traffic.exitDriver = (car, brain) => peds.exitDriver(car, brain);
+traffic.spawnCrew = (car, em, done) => peds.spawnCrew(car, em, done);
+traffic.victims = () => peds.list.filter(p => p.alive && p.state === 'down' && p.severe);
+traffic.hitRun = () => peds.hitRun && peds.hitRun.said;
+// sirène deux tons « pin-pon » (435 / 580 Hz) pour chaque véhicule d'urgence proche
+const sirenSnd = new Map();
+function updateSirens() {
+  if (!ac) return;
+  const live = new Set();
+  for (const b of traffic.sirens()) {
+    live.add(b.car); let s = sirenSnd.get(b.car);
+    if (!s) { const o = ac.createOscillator(); o.type = 'square'; const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1800; const g = ac.createGain(); g.gain.value = 0; o.connect(f).connect(g).connect(ac.destination); o.start(); s = { o, g }; sirenSnd.set(b.car, s); }
+    const d = b.car.curPos.distanceTo(camera.position), tone = Math.floor(ac.currentTime / 0.55) % 2;
+    s.o.frequency.setTargetAtTime(tone ? 580 : 435, ac.currentTime, 0.01);
+    s.g.gain.setTargetAtTime(0.16 * Math.max(0, 1 - d / 220) ** 1.5, ac.currentTime, 0.05);
+  }
+  for (const [c, s] of sirenSnd) if (!live.has(c)) { s.g.gain.setTargetAtTime(0, ac.currentTime, 0.05); setTimeout(() => { try { s.o.stop(); } catch (_) {} }, 300); sirenSnd.delete(c); }
+}
 function goTown() { player.repair(); player.place(TOWN_SPAWN.x, TOWN_SPAWN.z, TOWN_SPAWN.yaw); }
 function goLab() { player.repair(); player.place(0, 0, 0); traffic.clear(); }
 // ---------- multijoueur ----------
@@ -1887,6 +1905,7 @@ function frame(now) {
   }
   TOWNM.updateTown(town, traffic.t);
   peds.update(dt * timeScale, traffic.inTown(player.curPos));
+  updateSirens();
   updateBubbles(dt);
   netUpdate(dt);
   updateLoops(player, dt);

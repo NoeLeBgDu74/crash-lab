@@ -25,6 +25,11 @@ const L = {
   help: ['Ça va là-dedans ?!', 'Ne bougez pas, j’appelle le 112 !', 'Il faut l’aider !'],
   hitScream: ['AAAH !!', 'Oh non !! Il l’a renversé !!', 'Appelez une ambulance !!'],
   flee: ['Il prend la fuite !!', 'Revenez !! Il a renversé quelqu’un !', 'Notez la plaque !!'],
+  hurt: ['Aïe… ma jambe…', 'Vous êtes malade ?!', 'Ça va… ça va… j\u2019ai mal…', 'Vous m\u2019avez pas vu ?!'],
+  inspect: ['Regardez-moi ça…', 'Mon pare-chocs…', 'Elle était toute neuve en plus !', 'Bon… c\u2019est pas si grave.', 'Oh non, la carrosserie…'],
+  talkCalm: ['Vous allez bien ? On fait un constat à l\u2019amiable ?', 'J\u2019ai le formulaire dans la boîte à gants.', 'Vous avez votre attestation d\u2019assurance ?'],
+  talkAngry: ['Tu regardes où tu vas ?!', 'C\u2019est de ta faute, t\u2019as vu ça ?!', 'Tes papiers, tout de suite !', 'Tu sais combien ça va me coûter ?!'],
+  back: ['Bon, j\u2019appelle mon assurance.', 'Quelle journée…', 'Allez, je repars.'],
   angry: ['Espèce de malade !!', 'Tu vas tuer quelqu’un !', 'Fais attention !!'],
 };
 const SKIN = [0xf1c8a8, 0xe0ac88, 0xc68e62, 0x8d5a3b, 0x5c3a24], HAIR = [0x1d1510, 0x3b2a1e, 0x6b4a2b, 0xc9a35a, 0x8a8a8a, 0x2b1b12];
@@ -92,13 +97,22 @@ export class Peds {
     for (const m of Object.values(this.im)) m.instanceColor.needsUpdate = true;
     p.colors = { skin, shirt, pants };
   }
-  say(p, lines, force) { if (!force && p.sayCd > 0) return; p.sayCd = 7; this.sayFn(p.anchor, `${p.per.mood === 'âgé' ? 'Passant âgé' : 'Passant'} (${p.per.mood}) : ${typeof lines === 'string' ? lines : pick(lines)}`); }
+  say(p, lines, force) { if (!force && p.sayCd > 0) return; p.sayCd = 7; const who = p.crew === 'police' ? 'Policier' : p.crew ? 'Secouriste' : p.driverOf ? `Conducteur (${p.per.mood})` : p.child ? 'Enfant' : `${p.per.mood === 'âgé' ? 'Passant âgé' : 'Passant'} (${p.per.mood})`;
+    this.sayFn(p.anchor, `${who} : ${typeof lines === 'string' ? lines : pick(lines)}`); }
   near(pos, r) { return this.list.filter(p => p.alive && p.state !== 'down' && p.pos.distanceTo(pos) < r); }
   onRoad(p) { // est-il sur la chaussée ?
     const fx = ((p.pos.x - TOWN.x0) / TOWN.S), fz = ((p.pos.z - TOWN.z0) / TOWN.S);
     return Math.abs(fx - Math.round(fx)) * TOWN.S < HR + 0.2 || Math.abs(fz - Math.round(fz)) * TOWN.S < HR + 0.2;
   }
 
+  // point du trottoir le plus proche (les curieux regardent depuis le trottoir, pas au milieu de la rue)
+  sidewalkNear(pos, from) {
+    const fx = (pos.x - TOWN.x0) / TOWN.S, fz = (pos.z - TOWN.z0) / TOWN.S, ax = TOWN.x0 + Math.round(fx) * TOWN.S, az = TOWN.z0 + Math.round(fz) * TOWN.S;
+    const q = pos.clone(); q.y = 0.14;
+    if (Math.abs(pos.x - ax) < Math.abs(pos.z - az)) q.x = ax + Math.sign((from || pos).x - ax || 1) * (HR + 1.6); // rue nord-sud : trottoir est ou ouest
+    else q.z = az + Math.sign((from || pos).z - az || 1) * (HR + 1.6);
+    return q;
+  }
   // ---------- événements ----------
   onHorn(pos) {
     for (const p of this.near(pos, 16)) {
@@ -115,7 +129,7 @@ export class Peds {
       p.look = pos.clone(); p.lookT = 6; p.reactDelay = p.per.react + Math.random() * 0.4;
       const dist = p.pos.distanceTo(pos);
       if (p.per.fear > 0.8 && dist < 25) { p.pending = { state: 'flee', from: pos.clone(), t: 4 }; }
-      else if (p.per.curious > 0.6 || (mag > 8 && Math.random() < 0.5)) { p.pending = { state: 'watch', at: pos.clone(), t: 25 }; }
+      else if (p.per.curious > 0.6 || (mag > 8 && Math.random() < 0.5)) { p.pending = { state: 'watch', at: this.sidewalkNear(pos, p.pos), t: 25 }; }
       if (Math.random() < 0.5) setTimeout(() => this.say(p, mag > 8 ? L.help : L.crash), 400 + Math.random() * 900);
     }
   }
@@ -123,7 +137,7 @@ export class Peds {
   // ---------- percuté : poupée de chiffon ----------
   knockDown(p, car, rel) {
     const P = this.player(), v = car.body.linvel(), sp = Math.hypot(v.x, v.z);
-    p.state = 'down'; this.hide(p);
+    p.state = 'down'; this.hide(p); p.downT = 0; p.hitSpeed = sp; p.severe = sp >= 7.5; if (p.severe) (this.victims ||= []).push(p);
     const R = this.R, world = this.world, segs = [];
     const fw = _v.set(v.x, 0, v.z).normalize(), up = new THREE.Vector3(0, 1, 0), lf = new THREE.Vector3(-fw.z, 0, fw.x);
     const mk = (pos, r, half, mass, col, axis) => {
@@ -157,7 +171,7 @@ export class Peds {
       if (q === p) continue; q.look = p.pos.clone(); q.lookT = 8;
       setTimeout(() => this.say(q, L.hitScream, true), 200 + Math.random() * 700);
       if (q.per.fear > 0.8) q.pending = { state: 'flee', from: p.pos.clone(), t: 5 };
-      else q.pending = { state: 'watch', at: p.pos.clone(), t: 40, help: true };
+      else q.pending = { state: 'watch', at: Math.random() < 0.35 ? p.pos.clone() : this.sidewalkNear(p.pos, q.pos), t: 40, help: true };
     }
     if (car === P) this.hitRun = { pos: p.pos.clone(), t: 0 };
     // un PNJ automobiliste qui renverse quelqu'un s'arrête, choqué
@@ -176,8 +190,8 @@ export class Peds {
     for (const p of this.list) {
       if (!p.alive) continue;
       const d = p.pos.distanceTo(P.curPos);
-      if (d > 170) { if (p.state === 'down') this.removeRag(p); p.alive = false; this.hide(p); continue; }
-      if (p.state === 'down') continue;
+      if (d > 170 && !p.driverOf) { if (p.state === 'down') this.removeRag(p); p.alive = false; this.hide(p); continue; }
+      if (p.state === 'down') { p.downT += dt; if (p.rag && !p.severe && p.downT > 3.5) this.getUp(p); continue; }
       p.sayCd -= dt; p.stT += dt; if (p.lookT > 0) p.lookT -= dt; else p.look = null;
       if (p.pending) { p.reactDelay = (p.reactDelay ?? p.per.react) - dt; if (p.reactDelay <= 0) { Object.assign(p, { state: p.pending.state, stT: 0, target: p.pending.at || null, fleeFrom: p.pending.from || null, stDur: p.pending.t, helpMode: p.pending.help }); if (p.state === 'watch' && p.per.curious > 0.6 && !p.pending.help && Math.random() < 0.6) this.say(p, L.film); p.pending = null; p.reactDelay = null; } }
       this.perceive(p, dt);
@@ -210,10 +224,16 @@ export class Peds {
   carOnRoad(c) { const fx = (c.curPos.x - TOWN.x0) / TOWN.S, fz = (c.curPos.z - TOWN.z0) / TOWN.S; return Math.abs(fx - Math.round(fx)) * TOWN.S < HR + 0.6 || Math.abs(fz - Math.round(fz)) * TOWN.S < HR + 0.6 || c.curPos.z > TOWN.z0 + (TOWN.NZ - 1) * TOWN.S + 30 || c.curPos.z < TOWN.z0 - 30; }
   move(p, dt) {
     let sp = 0, dir = null;
+    if (p.driverOf && (p.state === 'walk' || p.state === 'cross' || p.state === 'wait')) p.backFn(); // après une esquive : retourne à sa voiture
     if (p.state === 'walk' || p.state === 'cross') {
       const tgt = this.corner(p.to.i, p.to.j, p.to.sx, p.to.sz);
       dir = _v2.copy(tgt).sub(p.pos); dir.y = 0; const dist = dir.length(); dir.normalize(); sp = p.speed;
+      if (p.state === 'cross' && p.baseSpeed) { // le feu change pendant qu'il traverse : il presse le pas
+        const node = this.town.nodes[p.to.i]?.[p.to.j];
+        if (node?.lights && p.from) { const crossNS = p.from.sx !== p.to.sx; const st = lightState(node, !crossNS, this.clock()); p.speed = st === 'G' ? p.baseSpeed * 1.1 : Math.min(3, p.baseSpeed * 2); }
+      }
       if (dist < 0.4) {
+        if (p.baseSpeed) { p.speed = p.baseSpeed; p.baseSpeed = 0; }
         p.from = p.to; p.state = 'walk';
         const nx = this.nextFrom(p.from); nx.prev = p.from;
         if (nx.cross) { p.next = nx; p.state = 'wait'; p.stT = 0; }
@@ -225,8 +245,14 @@ export class Peds {
       if (node?.lights) ok = lightState(node, crossNS, this.clock()) === 'R' && lightState(node, !crossNS, this.clock()) === 'G' ? true : false;
       else ok = !this.carsNear(this.corner(nx.i, nx.j, nx.sx, nx.sz).lerp(p.pos, 0.5), 22);
       if (!ok && p.per.jay > 0.3 && p.stT > 4 && !this.carsNear(p.pos, 30)) ok = true; // traverse hors feu si personne
-      if (ok || p.stT > 40) { p.to = nx; p.state = 'cross'; p.speed = p.per.speed * (p.per.mood === 'âgé' ? 1 : 1.15); }
-      if (p.stT > 2 && !ok) p.look = this.corner(nx.i, nx.j, 0, 0), p.lookT = 1;
+      const cdir = this.corner(nx.i, nx.j, nx.sx, nx.sz).sub(p.pos).setY(0).normalize(), side = new THREE.Vector3(-cdir.z, 0, cdir.x);
+      if (ok && !p.per.deaf) { // regarde à gauche, puis à droite, puis y va
+        p.checkT = (p.checkT || 0) + dt;
+        p.look = p.pos.clone().addScaledVector(side, (p.checkT < 0.5 ? 10 : -10)).addScaledVector(cdir, 2); p.lookT = 0.3;
+        if (p.checkT < 1.0 && !(p.per.mood === 'pressé' && p.checkT > 0.4)) ok = false;
+      }
+      if (ok || p.stT > 40) { p.to = nx; p.state = 'cross'; p.checkT = 0; p.baseSpeed = p.baseSpeed || p.speed; p.speed = p.baseSpeed * (p.per.mood === 'âgé' ? 1 : 1.1); }
+      else if (p.stT > 2) { p.look = p.pos.clone().addScaledVector(side, Math.sin(this.t * 0.7 + p.idx) * 12); p.lookT = 0.3; }
     } else if (p.state === 'dodge') {
       dir = p.dodgeDir; sp = 4.2; if (p.stT > 0.55) { p.state = p.afterDodge || 'walk'; p.stT = 0; p.afterDodge = null; if (p.state === 'angry') this.say(p, L.angry); }
     } else if (p.state === 'flee') {
@@ -236,7 +262,11 @@ export class Peds {
       dir = _v2.copy(p.target).sub(p.pos); dir.y = 0; const dist = dir.length(); dir.normalize(); sp = dist > (p.helpMode ? 2.2 : 7) ? (p.helpMode ? 3.2 : 1.6) : 0;
       p.look = p.target; p.lookT = 1;
       if (p.stT > (p.stDur || 25)) { p.state = 'walk'; p.stT = 0; }
-    } else if (p.state === 'angry') { sp = 0; if (p.stT > 3.5) { p.state = 'walk'; p.stT = 0; } }
+    } else if (p.state === 'angry') { sp = 0; if (p.stT > 3.5) { p.state = p.driverOf ? 'idle' : 'walk'; p.stT = 0; } }
+    else if (p.state === 'goto') {
+      dir = _v2.copy(p.target).sub(p.pos); dir.y = 0; const dist = dir.length(); dir.normalize(); sp = p.gotoSpeed || 1.4;
+      if (dist < 0.5 || p.stT > 20) { sp = 0; p.state = 'idle'; p.stT = 0; const f = p.onArrive; p.onArrive = null; f?.(); }
+    } else if (p.state === 'idle') { sp = 0; if (p.idleT !== undefined && p.stT > p.idleT) { const f = p.after; p.after = null; p.idleT = undefined; f?.(); } }
     if (dir && sp > 0) {
       // évite les autres piétons
       for (const q of this.list) { if (q === p || !q.alive || q.state === 'down') continue; _v.copy(p.pos).sub(q.pos); const dq = _v.length(); if (dq < 0.7 && dq > 0.01) dir.addScaledVector(_v.normalize(), 0.6 * (0.7 - dq)); }
@@ -252,9 +282,11 @@ export class Peds {
         if (ahead > 0 && ahead < 3.5 && Math.abs(lat) < 2.6) { const s2 = lat >= 0 ? -1 : 1; dir.x += dir.z * s2 * 0.7; dir.z -= dir.x * s2 * 0.7; }
       }
       dir.y = 0; dir.normalize();
+      if (p.hurtT > 0 && sp < 3) sp *= 0.45; // il boite
       this.step(p, dir.x * sp * dt, dir.z * sp * dt);
       const yaw = Math.atan2(dir.x, dir.z); let dy = yaw - p.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.yaw += dy * Math.min(1, dt * 10);
     }
+    if (p.hurtT > 0) p.hurtT -= dt;
     p.curSpeed = sp;
     // hauteur : sur le trottoir 14 cm, sur la chaussée 0
     p.pos.y += ((this.onRoad(p) ? 0.01 : 0.14) - p.pos.y) * Math.min(1, dt * 12);
@@ -297,13 +329,16 @@ export class Peds {
     S.root.position.copy(p.pos); S.root.rotation.set(0, p.yaw, 0); S.root.scale.setScalar(p.scale);
     S.pelvis.position.y = 0.95 + (walk ? Math.abs(Math.cos(p.phase)) * (run ? 0.06 : 0.025) : 0) - (p.jump > 0 ? 0 : 0);
     if (p.jump > 0) { p.jump -= dt; S.pelvis.position.y += Math.sin(p.jump / 0.35 * Math.PI) * 0.25; }
-    S.torso.rotation.set(run ? 0.22 : (p.per.mood === 'âgé' ? 0.15 : 0.03), 0, 0);
+    S.torso.rotation.set(run ? 0.22 : (p.per.mood === 'âgé' ? 0.15 : 0.03), 0, p.hurtT > 0 ? Math.sin(p.phase) * 0.12 : 0);
     S.hL.rotation.set(sw * amp, 0, 0); S.hR.rotation.set(-sw * amp, 0, 0);
-    S.kL.rotation.set(-Math.max(0, -Math.sin(p.phase - 0.6)) * (run ? 1.4 : 0.7), 0, 0); S.kR.rotation.set(-Math.max(0, Math.sin(p.phase - 0.6)) * (run ? 1.4 : 0.7), 0, 0);
+    S.kL.rotation.set(Math.max(0, -Math.sin(p.phase - 0.6)) * (run ? 1.4 : 0.7), 0, 0); S.kR.rotation.set(Math.max(0, Math.sin(p.phase - 0.6)) * (run ? 1.4 : 0.7), 0, 0);
     S.sL.rotation.set(-sw * amp * 0.8, 0, 0.08); S.sR.rotation.set(sw * amp * 0.8, 0, -0.08);
     S.eL.rotation.set(run ? -1.3 : -0.25, 0, 0); S.eR.rotation.set(run ? -1.3 : -0.25, 0, 0);
     if (p.state === 'watch' && p.per.curious > 0.6 && !p.helpMode) { S.sR.rotation.set(-1.35, 0, -0.2); S.eR.rotation.set(-0.7, 0, 0); } // filme avec son téléphone
     if (p.state === 'angry') { S.sR.rotation.set(-2.8 + Math.sin(this.t * 18) * 0.25, 0, -0.3); S.eR.rotation.set(-0.5, 0, 0); }
+    if (p.state === 'idle' && p.talking) { const a = p.talking === 'angry' ? 1 : 0.4; S.sR.rotation.set(-0.9 - Math.abs(Math.sin(this.t * 6 + p.idx)) * a, 0, -0.25); S.eR.rotation.set(-0.9, 0, 0); S.sL.rotation.set(-0.5 - Math.abs(Math.sin(this.t * 5)) * a * 0.8, 0, 0.25); S.eL.rotation.set(-0.8, 0, 0); }
+    if (p.state === 'idle' && p.kneel) { S.pelvis.position.y = 0.52; S.hR.rotation.set(0.1, 0, 0); S.kR.rotation.set(1.5, 0, 0); S.hL.rotation.set(-1.45, 0, 0); S.kL.rotation.set(1.45, 0, 0); S.torso.rotation.set(0.45, 0, 0); S.sL.rotation.set(-1.0, 0, 0.1); S.sR.rotation.set(-1.0 + Math.sin(this.t * 3) * 0.15, 0, -0.1); S.eL.rotation.set(-0.3, 0, 0); S.eR.rotation.set(-0.3, 0, 0); }
+    if (p.state === 'idle' && p.inspecting) { S.torso.rotation.set(0.55, 0, 0); S.head.rotation.x = 0.4; } // penché sur la carrosserie
     if (p.state === 'wait' && p.per.mood === 'écouteurs') { S.sL.rotation.set(-0.9, 0, 0.1); S.eL.rotation.set(-1.6, 0, 0); } // regarde son téléphone
     // tête : regarde ce qui l'intéresse
     if (p.look) { const to = _v.copy(p.look).sub(p.pos); const a = Math.atan2(to.x, to.z) - p.yaw; S.head.rotation.set(0, THREE.MathUtils.clamp(Math.atan2(Math.sin(a), Math.cos(a)), -1.3, 1.3), 0); }
@@ -314,6 +349,73 @@ export class Peds {
     put('uarm', p.idx * 2, S.mUL); put('uarm', p.idx * 2 + 1, S.mUR); put('farm', p.idx * 2, S.mFL); put('farm', p.idx * 2 + 1, S.mFR);
     put('thigh', p.idx * 2, S.mThL); put('thigh', p.idx * 2 + 1, S.mThR); put('shin', p.idx * 2, S.mShL); put('shin', p.idx * 2 + 1, S.mShR);
     p.anchor.mesh.position.set(p.pos.x, p.pos.y + 1.2, p.pos.z);
+  }
+  getUp(p) { // choc léger : il se relève, boite, se plaint
+    const t = p.rag.segs[0].body.translation(); this.removeRag(p);
+    p.pos.set(t.x, 0.14, t.z);
+    for (let k = 0; k < 200 && !this.walkable(p.pos.x, p.pos.z); k++) this.step(p, 0, 0); // revient sur le trottoir
+    p.state = 'walk'; p.stT = 0; p.hurtT = 45; p.look = this.player().curPos.clone(); p.lookT = 3;
+    this.say(p, L.hurt, true); if (p.per.temper > 0.6) { p.state = 'angry'; p.stT = 0; }
+  }
+  // un conducteur PNJ descend après un accrochage : constate les dégâts, va voir l'autre conducteur, remonte
+  exitDriver(car, brain) {
+    const free = this.list.findIndex(p => !p.alive); const idx = free >= 0 ? free : this.list.length; if (idx >= N) return false;
+    const fw = new THREE.Vector3(0, 0, 1).applyQuaternion(car.curQuat).setY(0).normalize(), left = new THREE.Vector3(fw.z, 0, -fw.x);
+    const door = car.curPos.clone().addScaledVector(left, 0.9 * car.k[0] + 0.55).addScaledVector(fw, -0.2); door.y = 0.01;
+    const moodMap = { calme: 'tranquille', pressé: 'pressé', nerveux: 'râleur', distrait: 'tranquille', prudent: 'tranquille', âgé: 'âgé' };
+    const per = PERS.find(q => q.mood === moodMap[brain.p.mood]) || PERS[0];
+    const p = { idx, alive: true, per, pos: door.clone(), yaw: Math.atan2(left.x, left.z), speed: per.speed, phase: 0, state: 'idle', stT: 0, look: null, sayCd: 0, react: -1, scale: 0.95 + Math.random() * 0.1,
+      anchor: { mesh: { position: new THREE.Vector3(), parent: true } }, driverOf: car };
+    this.list[idx] = p; this.colorize(p);
+    car.driver.pelvis.visible = false; brain.driverOut = p;
+    const angry = brain.p.aggr > 0.5 || brain.anger > 0.6;
+    p.door = door;
+    const back = () => { p.state = 'goto'; p.target = door; p.gotoSpeed = 1.3; p.onArrive = () => { this.say(p, L.back); p.alive = false; this.hide(p); car.driver.pelvis.visible = true; brain.driverOut = null; brain.modeT = 999; }; };
+    p.backFn = () => back();
+    const toOther = () => {
+      const o = brain.lastHitter;
+      if (!o || !this.cars.includes(o) || o.curPos.distanceTo(car.curPos) > 30) return back();
+      const of = new THREE.Vector3(0, 0, 1).applyQuaternion(o.curQuat).setY(0).normalize(), ol = new THREE.Vector3(of.z, 0, -of.x);
+      p.state = 'goto'; p.target = o.curPos.clone().addScaledVector(ol, 0.9 * o.k[0] + 0.9).setY(0.01); p.gotoSpeed = angry ? 1.9 : 1.3;
+      p.onArrive = () => { p.look = o.curPos.clone(); p.lookT = 8; p.talking = angry ? 'angry' : 'calm'; this.say(p, angry ? L.talkAngry : L.talkCalm, true);
+        p.idleT = 7; p.after = () => { p.talking = null; if (o === this.player() && o.speed > 3) this.say(p, L.flee, true); back(); }; };
+    };
+    // 1) va voir l'endroit du choc
+    const hitSide = brain.hitFront ? 1 : -1, spot = car.curPos.clone().addScaledVector(fw, hitSide * (2.2 * car.k[2] + 0.8)).addScaledVector(left, 0.6).setY(0.01);
+    p.idleT = 1.2; p.after = () => { p.state = 'goto'; p.target = spot; p.onArrive = () => { p.look = car.curPos.clone(); p.lookT = 4; p.inspecting = true; this.say(p, L.inspect, true); p.idleT = 3.5; p.after = () => { p.inspecting = false; toOther(); }; }; };
+    return true;
+  }
+  // secouristes (2) ou policier (1) : descendent, vont à la victime / au conducteur, s'agenouillent ou parlent, remontent
+  spawnCrew(car, em, onDone) {
+    const fw = new THREE.Vector3(0, 0, 1).applyQuaternion(car.curQuat).setY(0).normalize(), left = new THREE.Vector3(fw.z, 0, -fw.x);
+    const n = em.kind === 'police' ? 1 : 2; let left2 = n;
+    const victim = em.inc?.ped, P = this.player();
+    for (let k = 0; k < n; k++) {
+      const free = this.list.findIndex(p => !p.alive); const idx = free >= 0 ? free : this.list.length; if (idx >= N) { left2--; continue; }
+      const side = k === 0 ? 1 : -1, door = car.curPos.clone().addScaledVector(left, side * (0.9 * car.k[0] + 0.55)).setY(0.01);
+      const p = { idx, alive: true, per: PERS[0], pos: door.clone(), yaw: 0, speed: 1.6, phase: 0, state: 'idle', stT: 0, look: null, sayCd: 0, react: -1, scale: 1, crew: em.kind, driverOf: car,
+        anchor: { mesh: { position: new THREE.Vector3(), parent: true } } };
+      this.list[idx] = p; this.colorize(p);
+      const c = new THREE.Color(), shirt = em.kind === 'police' ? 0x1b2f6b : 0xf0f0ea, pants = em.kind === 'police' ? 0x1b2f6b : 0x2e6b4a;
+      this.im.torso.setColorAt(idx, c.set(shirt)); this.im.hips.setColorAt(idx, c.set(pants));
+      for (const s2 of [0, 1]) { this.im.uarm.setColorAt(idx * 2 + s2, c.set(shirt)); this.im.thigh.setColorAt(idx * 2 + s2, c.set(pants)); this.im.shin.setColorAt(idx * 2 + s2, c.set(pants)); }
+      for (const m of Object.values(this.im)) m.instanceColor.needsUpdate = true;
+      const target = em.kind === 'police' ? P.curPos.clone().addScaledVector(new THREE.Vector3(1, 0, 0).applyQuaternion(P.curQuat), 0.9 * P.k[0] + 0.8) : victim && victim.rag ? new THREE.Vector3().copy(victim.rag.segs[0].body.translation()).add(new THREE.Vector3(side * 0.6, 0, 0.5)) : (em.inc?.pos || car.curPos).clone().add(new THREE.Vector3(side * 1.2, 0, 1.2));
+      target.y = 0.01;
+      p.door = door;
+      const done = () => { p.alive = false; this.hide(p); if (--left2 <= 0) onDone(); };
+      p.backFn = () => { p.kneel = false; p.talking = null; p.state = 'goto'; p.target = door; p.gotoSpeed = 1.5; p.onArrive = done; };
+      p.idleT = 0.8 + k * 0.4; p.after = () => {
+        p.state = 'goto'; p.target = target; p.gotoSpeed = em.kind === 'police' ? 1.5 : 2.4;
+        p.onArrive = () => {
+          p.look = em.kind === 'police' ? P.curPos.clone() : (victim?.rag ? new THREE.Vector3().copy(victim.rag.segs[0].body.translation()) : em.inc?.pos?.clone()); p.lookT = 30;
+          if (em.kind === 'police') { p.talking = 'calm'; this.say(p, ['Bonjour, police nationale. Vos papiers, s\u2019il vous plaît.', 'Vous savez pourquoi on vous arrête ?', 'Délit de fuite, c\u2019est grave, monsieur.'], true); p.idleT = 9; p.after = () => { this.say(p, 'Bon… on va dresser le procès-verbal.', true); p.backFn(); }; }
+          else { p.kneel = true; if (k === 0) this.say(p, ['Ne bougez pas, on s\u2019occupe de vous.', 'Vous m\u2019entendez ? Serrez-moi la main.', 'On va vous mettre une minerve.'], true);
+            p.idleT = 14; p.after = () => { if (k === 0 && victim && victim.alive) { this.removeRag(victim); victim.alive = false; this.hide(victim); this.say(p, 'On l\u2019emmène à l\u2019hôpital.', true); } p.backFn(); }; }
+        };
+      };
+    }
+    if (left2 <= 0) onDone();
   }
   removeRag(p) { const r = p.rag; if (!r) return; for (const s of r.segs) { this.world.removeRigidBody(s.body); this.scene.remove(s.mesh); const i = this.dyn.indexOf(s); if (i >= 0) this.dyn.splice(i, 1); } this.rags.splice(this.rags.indexOf(r), 1); p.rag = null; }
   clear() { for (const p of this.list) { if (!p.alive) continue; if (p.rag) this.removeRag(p); p.alive = false; this.hide(p); } }

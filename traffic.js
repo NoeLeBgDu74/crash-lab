@@ -39,6 +39,7 @@ const LINES = {
     calme: ["Oui, oui, j'y vais…", "Pardon !"], pressé: ["Klaxonne pas, j'suis pressé aussi !"], nerveux: ["Ça va, ça va !! Tu veux quoi ?!", "Klaxonne encore pour voir !"],
     distrait: ["Oh ! Pardon, je regardais pas…"], prudent: ["Je vais pas plus vite, c'est limité à 50 !"], âgé: ["Pas la peine de klaxonner, jeune homme !"],
   },
+  yieldEm: ['Une ambulance, je me range.', 'Pin-pon… je me pousse.', 'Les secours passent.'],
   phone: ['…oui, oui, je conduis là…', '(regarde son téléphone)', '…attends, je te mets sur haut-parleur…'],
 };
 
@@ -59,6 +60,8 @@ export function addCarLights(car) {
     for (const sz of [1, -1]) { const o = mk(0xffa020, 0.5); o.position.set(sx * hw, y - 0.05, sz * (hl + 0.04)); (sx > 0 ? L.blinkL : L.blinkR).push(o); }
     const h = mk(0xfff4dd, 1.2); h.position.set(sx * hw * 0.8, y - 0.1, hl + 0.1); L.head.push(h);
   }
+  const top = -car.bodyY + 1.45 * car.k[1] + 0.12;
+  L.bar = [mk(0x2a5cff, 0.9), mk(0x2a5cff, 0.9)]; L.bar[0].position.set(0.35, top, 0.2); L.bar[1].position.set(-0.35, top, 0.2);
 }
 
 class Brain {
@@ -114,6 +117,8 @@ class Brain {
     }
     if (!opts.length) { this.mode = 'park'; return; }
     let tot = opts.reduce((s, o) => s + o.w, 0), r = Math.random() * tot, o = opts.find(x => (r -= x.w) < 0) || opts[0];
+    const goal = this.em && (this.em.phase === 'go' ? this.em.target : this.em.phase === 'pursuit' ? this.sys.player().curPos : null);
+    if (goal) o = opts.reduce((a, b) => nodePos(a.ni, a.nj).distanceTo(goal) <= nodePos(b.ni, b.nj).distanceTo(goal) ? a : b);
     const E = this.pts[this.pts.length - 1], node = nodePos(i2, j2), rt2 = rightOf(o.d2);
     const S2 = node.clone().addScaledVector(o.d2, STOPD).addScaledVector(rt2, LANE);
     const C = dir.x === 0 ? new THREE.Vector3(E.x, 0, S2.z) : new THREE.Vector3(S2.x, 0, E.z);
@@ -146,6 +151,7 @@ class Brain {
     }
     // piétons sur la chaussée devant
     for (const p of this.sys.pedsNear?.(me.curPos, 40) || []) {
+      if (p.pos.y > 0.07) continue; // sur le trottoir : pas un obstacle
       _v.copy(p.pos).sub(me.curPos); const lz = _v.dot(fw), lx = _v.dot(rt);
       if (lz < 0 || lz > 40 || Math.abs(lx - this.offset) > 2.2) continue;
       const g = lz - myHalfL - 1.5; if (g < gap) { gap = g; vAhead = 0; who = p; }
@@ -179,10 +185,38 @@ class Brain {
       if (gapSide < 0.45 && rel > 13 && this.nearCd <= 0 && this.honkCd <= 0) { this.nearCd = 25; this.honk(this.p.aggr > 0.5); this.anger += 0.25 * (0.5 + this.p.aggr); this.say(LINES.nearMiss); if (this.p.aggr > 0.6) this.gesture(); }
     }
 
+    // --- véhicule d'urgence ---
+    if (this.em) {
+      const em = this.em; em.t = (em.t || 0) + dt;
+      if (em.phase === 'pursuit') { // police : rattrape le joueur
+        const dPl = P.curPos.distanceTo(car.curPos);
+        if (dPl < 14 && P.speed < 1.2) { em.stopT = (em.stopT || 0) + dt; if (em.stopT > 1.5) { em.phase = 'onsite'; em.target = P.curPos.clone(); this.say('Police ! Restez dans le véhicule.', true); } }
+        else em.stopT = 0;
+        if (dPl < 40) { // dernière approche : droit sur lui
+          const lx = toP.dot(rt), lz = toP.dot(fw), ang = Math.atan2(-lx, lz);
+          inp.steer = THREE.MathUtils.clamp(ang / 0.5, -1, 1); const want = dPl > 10 ? Math.min(25, P.speed + 6) : Math.max(0, P.speed - 1);
+          inp.throttle = v < want ? 1 : 0; inp.brake = v > want + 2 ? 0.8 : 0; inp.handbrake = false;
+          if (Math.random() < dt * 0.25) this.say(['Police ! Arrêtez-vous !', 'Rangez-vous sur le côté !', 'Coupez le moteur !']);
+          this.lights(t); return;
+        }
+        if (em.t > 90) { this.say('Bon… on l\'a perdu.', true); this.em = null; this.siren = false; }
+      }
+      if (em.phase === 'go' && car.curPos.distanceTo(em.target) < 22) { em.phase = 'onsite'; em.t = 0; }
+      if (em.phase === 'onsite') {
+        inp.throttle = 0; inp.brake = 1; inp.handbrake = true; this.hazard = true;
+        if (!em.crew && v < 1) { em.crew = true; this.sys.spawnCrew?.(car, em, () => { em.done = true; }); }
+        if (em.done || em.t > 70) { em.phase = 'leave'; this.siren = false; this.hazard = false; this.mode = 'drive'; this.sys.reroute(this); this.em = null; }
+        this.lights(t); return;
+      }
+    }
+
     // --- modes particuliers ---
+    if (this.mode === 'stopped' && !this.exited && this.modeT > 2.5 && this.lastHitter && this.sys.exitDriver && !(this.car.driver.st.ko > 0)) { this.exited = true; this.sys.exitDriver(this.car, this); }
+    if (this.driverOut && (!this.driverOut.alive || this.driverOut.state === 'down')) { const dn = this.driverOut.state === 'down'; this.driverOut = null; if (dn) this.mode = 'wreck'; } // conducteur renversé : voiture abandonnée
+    if (this.mode === 'stopped' && this.driverOut) { this.modeT = Math.min(this.modeT, 2.9); }
     if (this.mode === 'stopped') { // après un accrochage : warnings, attend, constat ou constate la fuite
       inp.throttle = 0; inp.brake = 1; inp.handbrake = true; inp.steer = 0; this.hazard = true;
-      if (this.modeT > 3 && dP > 45 && P.speed > 3 && !this.fled) { this.fled = true; this.say(LINES.flee, true); this.honk(true); if (this.p.aggr > 0.55 || this.anger > 0.7) { this.mode = 'chase'; this.modeT = 0; this.say(LINES.chase, true); this.hazard = false; } }
+      if (this.modeT > 3 && dP > 45 && P.speed > 3 && !this.fled && !this.driverOut) { this.fled = true; this.say(LINES.flee, true); this.honk(true); if (this.p.aggr > 0.55 || this.anger > 0.7) { this.mode = 'chase'; this.modeT = 0; this.say(LINES.chase, true); this.hazard = false; } }
       if (this.modeT > 7 && dP < 18 && !this.constat) { this.constat = true; this.say(LINES.constat, true); }
       const inX = this.cur && Math.min(...[this.cur.i, this.cur.i2].flatMap(i => [this.cur.j, this.cur.j2].map(j => nodePos(i, j).distanceTo(car.curPos)))) < 12;
       if (this.modeT > (inX ? 7 : this.p.mood === 'âgé' || this.p.mood === 'prudent' ? 22 : 14)) { if (inX) this.say('Bon, je dégage le carrefour…'); this.mode = 'drive'; this.hazard = false; this.modeT = 0; }
@@ -220,7 +254,7 @@ class Brain {
     inp.steer = THREE.MathUtils.clamp(ang / maxSteer, -1, 1);
 
     // --- vitesse voulue ---
-    let vt = 13.9 * this.speedF * (1 + this.anger * 0.2);
+    let vt = this.em ? 17 : 13.9 * this.speedF * (1 + this.anger * 0.2);
     // virage : on ralentit
     // virages à venir (60 m) : on freine à temps pour y arriver à la bonne vitesse
     let dist = 0, inCurve = false;
@@ -240,6 +274,7 @@ class Brain {
       let d = 0; for (let q = this.idx; q < s.idx && q < this.pts.length - 1; q++) d += this.pts[q].distanceTo(this.pts[q + 1]);
       d -= this.pts[this.idx].distanceTo(car.curPos) * 0; if (d > 70) break;
       let mustStop = false;
+      if (this.em && (s.kind === 'light' || s.kind === 'yield' || s.kind === 'works')) { if (d < 18) vt = Math.min(vt, 7); continue; } // sirène : on passe, prudemment
       if (s.kind === 'light') {
         const st = lightState(s.node, s.axisNS, t), need = v * v / (2 * 4) + 1;
         if (st === 'R') mustStop = !(this.p.aggr > 0.85 && this.anger > 0.6 && d < 4 && this.redRunCd < -20);
@@ -254,6 +289,12 @@ class Brain {
       if (s.kind === 'light' || s.kind === 'works') break;
     }
     // véhicule devant (y compris le joueur, une épave, une voiture en face dans la voie du chantier)
+    // un véhicule d'urgence arrive derrière moi : je me range et je m'arrête
+    if (!this.em) for (const e of this.sys.sirens()) {
+      const rel = e.car.curPos.clone().sub(car.curPos), lz = rel.dot(fw), ef = new THREE.Vector3(0, 0, 1).applyQuaternion(e.car.curQuat);
+      if (rel.length() < 55 && lz < 0 && ef.dot(fw) > 0.6) { this.offset = 1.7; this.offsetT = 2.5; vt = Math.min(vt, 1.5); if (!this.yieldSaid) { this.yieldSaid = true; this.say(LINES.yieldEm); } }
+      else if (rel.length() < 40 && lz > 0 && ef.dot(fw) < -0.6) vt = Math.min(vt, 5); // il arrive en face : on ralentit
+    }
     const A = this.scanAhead(car, fw, rt), want = 2.5 + Math.max(0, v) * this.p.headway * (1 - this.anger * 0.3);
     if (A.gap < want + 25) vt = Math.min(vt, Math.max(0, A.vAhead + (A.gap - 2.5) / Math.max(0.6, this.p.headway)));
     { const dec = 3.2 + this.p.aggr * 1.3, va = Math.max(0, A.vAhead); // freinage « humain » confortable (2,9 à 4,5 m/s²)
@@ -261,6 +302,7 @@ class Brain {
     if (A.gap < 2.2) vt = 0;
     // le joueur grille le rouge devant moi : coup de frein + klaxon
     if (!this.redAhead && A.who === P && A.gap < 18 && P.speed > 6 && Math.abs(P.body.linvel().x * fw.x + P.body.linvel().z * fw.z) < 3 && this.redRunCd < 0) { this.redRunCd = 8; this.honk(true); this.say(LINES.redRun); this.anger += 0.3; }
+    if (this.em && A.gap < 14 && A.vAhead < 1.5) { this.offset = -3.4; this.offsetT = 1.5; }
     // bloqué derrière quelqu'un d'arrêté sans raison (pas de feu rouge proche)
     const atLight = this.stops.length && this.stops[0].idx - this.idx < 3;
     if (A.gap < 10 && Math.abs(A.vAhead) < 0.5 && v < 0.5 && !atLight) {
@@ -292,6 +334,11 @@ class Brain {
   // règles d'un conducteur humain avant de s'engager dans un carrefour
   conflict(s) {
     const car = this.car, np = s.node.pos, dir = s.dir, rtd = rightOf(dir), box = HR + 2.5;
+    if (!this.em && this.sys.sirens().some(e => e.car.curPos.distanceTo(np) < 30 && e.car.speed > 2)) return true; // laisse passer les secours
+    for (const p of this.sys.pedsNear?.(np, 9.5) || []) { // piéton engagé sur un passage de ce carrefour
+      if (p.state !== 'cross' && p.state !== 'dodge') continue;
+      for (let q = this.idx; q < Math.min(this.pts.length, this.idx + 30); q++) if (this.pts[q].distanceTo(p.pos) < 2.3) return true; // sur ma trajectoire
+    }
     if (this.p.aggr > 0.85 && this.anger > 0.75 && Math.random() < 0.002) return false; // il force le passage…
     for (const c of this.sys.cars) {
       if (c === car) continue;
@@ -317,6 +364,8 @@ class Brain {
   }
   // un choc : qui m'a percuté, à quelle violence → réaction selon la personnalité
   onHit(mag, other) {
+    if (this.em) return; // un véhicule d'urgence ne s'arrête pas pour un accrochage
+    if (other) { this.lastHitter = other; const fw = new THREE.Vector3(0, 0, 1).applyQuaternion(this.car.curQuat); this.hitFront = other.curPos.clone().sub(this.car.curPos).dot(fw) > 0; }
     if (this.mode === 'wreck' || this.age < 2) return;
     if (!other && mag < 5) return; // bosse, trottoir, nid-de-poule : rien de grave
     const P = this.sys.player();
@@ -328,7 +377,7 @@ class Brain {
     if (this.p.aggr > 0.5) this.gesture(3);
     if (this.p.mood === 'pressé' && mag < 3.5) { this.mode = 'drive'; return; }
     if (this.p.mood === 'nerveux' && other === P && this.anger > 0.7) { this.mode = 'chase'; this.modeT = 0; return; }
-    this.mode = 'stopped'; this.modeT = 0; this.fled = false; this.constat = false;
+    this.mode = 'stopped'; this.modeT = 0; this.fled = false; this.constat = false; this.exited = false;
   }
   lights(t, wreck = false) {
     const L = this.car.lamps; if (!L) return;
@@ -337,6 +386,7 @@ class Brain {
     const left = this.hazard || this.blink > 0, right = this.hazard || this.blink < 0;
     for (const s of L.blinkL) s.visible = left && on; for (const s of L.blinkR) s.visible = right && on;
     for (const h of L.head) h.visible = this.flashT > 0;
+    if (L.bar) { const ph = (t * 3.2) % 1; L.bar[0].visible = this.siren && ph < 0.5; L.bar[1].visible = this.siren && ph >= 0.5; if (this.em?.kind === 'police') L.bar[1].material.color.set(0xff2030); }
   }
 }
 
@@ -384,10 +434,11 @@ export class Traffic {
     if (!this.inTown(P.curPos)) { if (this.brains.length) this.clear(); return; }
     // nombre de PNJ visé autour du joueur
     if (this.brains.length + this.pending < this.max && Math.random() < dt * 3) this.spawn();
+    this.incidents(dt);
     for (const b of [...this.brains]) {
       if (!this.cars.includes(b.car)) { this.brains.splice(this.brains.indexOf(b), 1); continue; }
       const d = b.car.curPos.distanceTo(P.curPos);
-      if (d > 300 && !(b.mode === 'chase')) { b.car.dispose(); this.brains.splice(this.brains.indexOf(b), 1); continue; }
+      if (d > 300 && !(b.mode === 'chase') && !b.em) { b.car.dispose(); this.brains.splice(this.brains.indexOf(b), 1); continue; }
       b.update(dt, this.t);
     }
   }
@@ -401,6 +452,42 @@ export class Traffic {
       else if (b.p.mood === 'pressé') { b.honkCd = 0; b.honk(true); b.anger += 0.15; }
       else b.speedF *= 1.04;
     }
+  }
+  sirens() { return this.brains.filter(b => b.siren && this.cars.includes(b.car)); }
+  // incidents graves → ambulance ; délit de fuite → police
+  incidents(dt) {
+    this.emT = (this.emT || 0) - dt;
+    const P = this.player(), list = [];
+    for (const v of this.victims?.() || []) if (!v.emHandled) { v.emHandled = true; list.push({ pos: v.pos.clone(), ped: v }); }
+    for (const b of this.brains) if ((b.mode === 'shock' || (b.mode === 'wreck' && b.car.driver.st.ko > 0)) && !b.emHandled && !b.em) { b.emHandled = true; list.push({ pos: b.car.curPos.clone(), car: b.car }); }
+    if ((P.driver.st.ko > 0 || P.damage > 70) && !P.emHandled) { P.emHandled = true; list.push({ pos: P.curPos.clone(), car: P }); }
+    if (P.damage < 5) P.emHandled = false;
+    for (const inc of list) (this.emQueue ||= []).push({ at: this.t + 10 + Math.random() * 6, kind: 'ambulance', inc });
+    if (this.hitRun?.() && !this.policeOut && this.emT <= 0) { this.policeOut = true; this.emT = 120; (this.emQueue ||= []).push({ at: this.t + 6, kind: 'police', inc: { pos: P.curPos.clone() } }); }
+    for (const q of [...(this.emQueue || [])]) if (this.t >= q.at && !this.spawningEm) { this.emQueue.splice(this.emQueue.indexOf(q), 1); this.spawnEmergency(q.kind, q.inc); break; }
+  }
+  async spawnEmergency(kind, inc) {
+    this.spawningEm = true;
+    try {
+      const P = this.player(), target = kind === 'police' ? P.curPos : inc.pos;
+      let best = null;
+      for (let tries = 0; tries < 40 && !best; tries++) {
+        const i = Math.floor(Math.random() * TOWN.NX), j = Math.floor(Math.random() * TOWN.NZ), [di, dj] = pick([[1, 0], [-1, 0], [0, 1], [0, -1]]);
+        const i2 = i + di, j2 = j + dj; if (i2 < 0 || j2 < 0 || i2 >= TOWN.NX || j2 >= TOWN.NZ) continue;
+        const a = nodePos(i, j), b = nodePos(i2, j2), dir = b.clone().sub(a).normalize(), pos = a.clone().lerp(b, 0.5).addScaledVector(rightOf(dir), LANE);
+        const d = pos.distanceTo(target); if (d < 110 || d > 240 || pos.distanceTo(P.curPos) < 70) continue;
+        if (this.cars.some(c => c.curPos.distanceTo(pos) < 12)) continue;
+        best = { i, j, di, dj, pos, dir };
+      }
+      if (!best) return;
+      const type = kind === 'police' ? 'sigil' : 'lightbody'; await this.ensureModel(type);
+      const car = new this.Car(best.pos.x, best.pos.z, Math.atan2(best.dir.x, best.dir.z), kind === 'police' ? 0x1b2f6b : 0xf2f2ee, false, type);
+      car.input.handbrake = false; addCarLights(car); car.aiKey = this.keyN = (this.keyN || 0) + 1;
+      const br = new Brain(this, car); br.startOn(best.i, best.j, best.di, best.dj, 0.5); this.brains.push(br);
+      br.p = { ...PERSONAS.find(p => p.mood === 'prudent'), mood: kind === 'police' ? 'police' : 'secours' }; br.name = kind === 'police' ? 'Police' : 'SAMU';
+      br.siren = true; br.em = { kind, target: target.clone(), inc, phase: kind === 'police' ? 'pursuit' : 'go' };
+      car.body.setLinvel({ x: best.dir.x * 10, y: 0, z: best.dir.z * 10 }, true); car.lastV.set(best.dir.x * 10, 0, best.dir.z * 10);
+    } finally { this.spawningEm = false; }
   }
   clear() { for (const b of this.brains) if (this.cars.includes(b.car)) b.car.dispose(); this.brains = []; }
 }
