@@ -8,6 +8,7 @@ const { loadCarModel } = await import('./realcar.js?v=' + V);
 const TOWNM = await import('./town.js?v=' + V);
 const TRAF = await import('./traffic.js?v=' + V);
 const NETM = await import('./net.js?v=' + V);
+const PEDS = await import('./peds.js?v=' + V);
 
 await RAPIER.init();
 const R = RAPIER;
@@ -22,9 +23,9 @@ renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadow
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0xb7c6d4, 220, 1100);
+scene.fog = new THREE.Fog(0xbcc6cf, 110, 620); // brume de ville par temps gris
 renderer.toneMappingExposure = 0.9;
-const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.1, 1500);
+const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.1, 680);
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 scene.add(new THREE.HemisphereLight(0xdfeaff, 0x5a5040, 1.1));
 const sun = new THREE.DirectionalLight(0xfff1dc, 2.4);
@@ -34,7 +35,8 @@ scene.add(sun, sun.target);
 const pm = new THREE.PMREMGenerator(renderer);
 // ciel atmosphérique (diffusion Rayleigh/Mie) : sert aussi de reflets pour la peinture et le verre
 const SUN_DIR = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(58), THREE.MathUtils.degToRad(215));
-const sky = new Sky(); sky.scale.setScalar(4000); scene.add(sky);
+const sky = new Sky(); sky.scale.setScalar(1000); sky.frustumCulled = false; scene.add(sky);
+scene.background = new THREE.Color(0xbcc6cf);
 Object.assign(sky.material.uniforms, {});
 sky.material.uniforms.turbidity.value = 3.5; sky.material.uniforms.rayleigh.value = 1.4;
 sky.material.uniforms.mieCoefficient.value = 0.004; sky.material.uniforms.mieDirectionalG.value = 0.82;
@@ -64,8 +66,11 @@ const MAT = {
 };
 // décor fixe fusionné : un seul objet (et un seul appel de dessin) par matériau
 const STATIC = new Map();
+const CELL = 160; // le décor est fusionné par zone de 160 m : ce qui est hors champ (ou hors zone d'ombre) n'est pas dessiné
 function addStatic(geo, mat, cast = true) {
-  const key = mat.uuid + (cast ? 'c' : 'n');
+  geo.computeBoundingBox(); const bb = geo.boundingBox, cx = Math.floor((bb.min.x + bb.max.x) / 2 / CELL), cz = Math.floor((bb.min.z + bb.max.z) / 2 / CELL);
+  const big = bb.max.x - bb.min.x > CELL * 1.5 || bb.max.z - bb.min.z > CELL * 1.5; // routes très longues : un seul bloc
+  const key = mat.uuid + (cast ? 'c' : 'n') + (big ? 'big' : cx + ',' + cz);
   if (!STATIC.has(key)) STATIC.set(key, { mat, cast, geos: [] });
   const g = geo.index ? geo.toNonIndexed() : geo;
   for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
@@ -305,9 +310,9 @@ const TYPES = {
 const TYPE_KEYS = Object.keys(TYPES);
 const REAL_KEYS = TYPE_KEYS.filter(k => TYPES[k].file);
 const MODELS = {};
-async function ensureModel(t) {
+async function ensureModel(t, show = false) {
   const T = TYPES[t]; if (!T.file || MODELS[t]) return;
-  const el = document.getElementById('load2'); if (el) { el.textContent = 'Chargement : ' + T.name + '…'; el.style.display = 'block'; }
+  const el = show && document.getElementById('load2'); if (el) { el.textContent = 'Chargement : ' + T.name + '…'; el.style.display = 'block'; }
   MODELS[t] = await loadCarModel(T.file, T.len);
   if (el) el.style.display = 'none';
 }
@@ -1484,6 +1489,8 @@ new Car(0, 180, 0, 0x27ae60, false, 'asti');
 const town = window.__town;
 const traffic = new TRAF.Traffic({ cars, Car, ensureModel, REAL_KEYS, COLORS, player: () => player, horn: hornSound, say: sayBubble, town });
 const TOWN_SPAWN = (() => { const a = TOWNM.nodePos(4, 2); return { x: a.x - 1.75, z: a.z + 30, yaw: 0 }; })();
+const peds = new PEDS.Peds({ scene, world, R, dyn, cars, town, player: () => player, sayFn: sayBubble, clock: () => traffic.t, thud: (pos, sp) => { if (ac) crashSound(Math.min(8, sp * 0.4)); } });
+traffic.pedsNear = (pos, r) => peds.near(pos, r);
 function goTown() { player.repair(); player.place(TOWN_SPAWN.x, TOWN_SPAWN.z, TOWN_SPAWN.yaw); }
 function goLab() { player.repair(); player.place(0, 0, 0); traffic.clear(); }
 // ---------- multijoueur ----------
@@ -1606,7 +1613,7 @@ async function joinNet(code) {
 
 // change de modèle (touches 1-4) : la nouvelle voiture prend la place de l'ancienne
 async function switchType(t) {
-  await ensureModel(t);
+  await ensureModel(t, true);
   const old = player, f = _f.set(0, 0, 1).applyQuaternion(old.curQuat);
   const color = old.paintColor;
   old.dispose();
@@ -1620,6 +1627,7 @@ const hud = { spd: document.getElementById('spd'), dmgT: document.getElementById
 let shake = 0, shockT = 0;
 function koMsg() { hud.shock.textContent = 'INCONSCIENT'; hud.shock.style.opacity = 1; shockT = 4; }
 function onImpact(car, mag) {
+  if (mag > 4 && typeof peds !== 'undefined') peds.onCrash(car.curPos, mag);
   if (mag > 3.5 && (car === player || car.curPos.distanceTo(player.curPos) < 40) && (lastCrash.step < 0 || simStep - lastCrash.step > 120)) {
     lastCrash = { step: simStep, car };
     hud.rpHint.style.opacity = 1; clearTimeout(hud.rpHintT); hud.rpHintT = setTimeout(() => hud.rpHint.style.opacity = 0, 6000);
@@ -1735,7 +1743,7 @@ function pollPad() {
   padPrev = gp.buttons.map(x => x.value || (x.pressed ? 1 : 0));
   return out;
 }
-function playerHorn() { hornSound(player.curPos, false); traffic.onPlayerHorn?.(); netEvent(player, { t: 'horn' }); }
+function playerHorn() { hornSound(player.curPos, false); traffic.onPlayerHorn?.(); peds.onHorn(player.curPos); netEvent(player, { t: 'horn' }); }
 addEventListener('keydown', e => { if (e.code === 'KeyK' && !e.repeat) playerHorn(); });
 
 function buildTouchUI() {
@@ -1855,7 +1863,7 @@ function updateCamera(dt) {
 let acc = 0, last = performance.now();
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
-  if (RP.on) { replayFrame(dt); updateSmoke(0); renderer.render(scene, camera); requestAnimationFrame(frame); return; }
+  if (RP.on) { replayFrame(dt); updateSmoke(0); sky.position.copy(camera.position); renderer.render(scene, camera); requestAnimationFrame(frame); return; }
   readInput();
   acc += dt * timeScale;
   while (acc >= H) {
@@ -1878,6 +1886,7 @@ function frame(now) {
     if (Math.random() < 0.7) puff(_v.set((Math.random() - 0.5) * 1.2, 0.35 + Math.random() * 0.35, (Math.random() - 0.4) * 1.4).applyQuaternion(player.mesh.quaternion).add(player.mesh.position), 0xf4f1ea, 0.25, 0.05, 3, 0.12);
   }
   TOWNM.updateTown(town, traffic.t);
+  peds.update(dt * timeScale, traffic.inTown(player.curPos));
   updateBubbles(dt);
   netUpdate(dt);
   updateLoops(player, dt);
@@ -1885,6 +1894,7 @@ function frame(now) {
   hud.spd.innerHTML = `${Math.round(Math.abs(player.speed) * 3.6)} <small>km/h</small>`;
   hud.dmgT.textContent = `${Math.round(player.damage)} %`; hud.dmgB.style.width = player.damage + '%';
   if (shockT > 0) { shockT -= dt; if (shockT <= 0) hud.shock.style.opacity = 0; }
+  sky.position.copy(camera.position); // le ciel suit la caméra
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
@@ -1940,7 +1950,7 @@ function toggleMenu(open = !menuOpen) {
 }
 addEventListener('keydown', e => { if (e.code === 'KeyM') toggleMenu(); });
 
-window.CL = { net, remotes, aiProxies, hostNet, joinNet, traffic, town, goTown, goLab, TOWNM, startReplay, stopReplay, RP, REC, get lastCrash() { return lastCrash; }, renderer, scene, set belt(v) { belt = v; }, get belt() { return belt; }, toggleMenu, get testMode() { return testMode; }, set testMode(v) { testMode = v; }, crashTest, switchType, get player() { return player; }, setSlow(v) { timeScale = v; hud.slow.style.display = v < 1 ? 'block' : 'none'; hud.slow.textContent = `RALENTI ×${v}`; }, cars, free, camera, THREE, get camMode() { return camMode; }, set camMode(v) { camMode = v; hud.cam.textContent = CAM_NAMES[v]; } }; // outil de test
+window.CL = { peds, net, remotes, aiProxies, hostNet, joinNet, traffic, town, goTown, goLab, TOWNM, startReplay, stopReplay, RP, REC, get lastCrash() { return lastCrash; }, renderer, scene, set belt(v) { belt = v; }, get belt() { return belt; }, toggleMenu, get testMode() { return testMode; }, set testMode(v) { testMode = v; }, crashTest, switchType, get player() { return player; }, setSlow(v) { timeScale = v; hud.slow.style.display = v < 1 ? 'block' : 'none'; hud.slow.textContent = `RALENTI ×${v}`; }, cars, free, camera, THREE, get camMode() { return camMode; }, set camMode(v) { camMode = v; hud.cam.textContent = CAM_NAMES[v]; } }; // outil de test
 goTown(); // on démarre en ville
 const roomQ = new URLSearchParams(location.search).get('room'); if (roomQ) setTimeout(() => joinNet(roomQ), 800);
 document.getElementById('load').remove();

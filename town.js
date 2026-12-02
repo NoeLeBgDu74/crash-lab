@@ -88,7 +88,7 @@ function bareTree(x, z, s = 1, leaves = 0) { // feuillu d'hiver : tronc + branch
   const parts = [];
   const branch = (p, dir, len, r, depth) => {
     const end = p.clone().addScaledVector(dir, len);
-    const g = new THREE.CylinderGeometry(r * 0.7, r, len, 5, 1);
+    const g = new THREE.CylinderGeometry(r * 0.7, r, len, depth > 1 ? 5 : 3, 1);
     g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(ctx.UP, dir)); const c = p.clone().add(end).multiplyScalar(0.5); g.translate(c.x, c.y, c.z);
     parts.push(g);
     if (depth <= 0) { if (leaves && rnd() < 0.6) { const l = new THREE.IcosahedronGeometry(0.9 * s, 0).translate(end.x, end.y, end.z); ctx.addStatic(l, ctx.TM.leafAut, true); } return; }
@@ -263,6 +263,12 @@ export function buildTown(c) {
   // marquages : axe discontinu, lignes de feu, passages piétons
   for (const x of xs) for (let j = 0; j < NZ - 1; j++) for (let z = zs[j] + 10; z < zs[j + 1] - 10; z += 6) flat(0.13, 3, x, z, M.line, 0.02);
   for (const z of zs) for (let i = 0; i < NX - 1; i++) for (let x = xs[i] + 10; x < xs[i + 1] - 10; x += 6) flat(3, 0.13, x, z, M.line, 0.021);
+  // passages piétons (bandes blanches) aux quatre branches de chaque carrefour intérieur
+  for (let i = 0; i < NX; i++) for (let j = 0; j < NZ; j++) {
+    const n = nodePos(i, j), W = hr + 1.5;
+    for (const sz of [1, -1]) if (j + sz >= 0 && j + sz < NZ) for (let k = -3; k <= 3; k++) flat(0.45, 2.0, n.x + k * 0.95, n.z + sz * W, M.line, 0.022);
+    for (const sx of [1, -1]) if (i + sx >= 0 && i + sx < NX) for (let k = -3; k <= 3; k++) flat(2.0, 0.45, n.x + sx * W, n.z + k * 0.95, M.line, 0.023);
+  }
   // pâtés de maisons
   const cx = (NX - 1) / 2, cz = (NZ - 1) / 2;
   for (let i = 0; i < NX - 1; i++) for (let j = 0; j < NZ - 1; j++) {

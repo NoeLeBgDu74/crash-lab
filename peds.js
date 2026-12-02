@@ -1,0 +1,293 @@
+// PIÉTONS : corps articulés instanciés, trajets sur les trottoirs, passages piétons aux feux,
+// personnalités et réactions humaines (esquive, fuite, curiosité, colère), choc → poupée de chiffon physique.
+import * as THREE from 'three';
+import { TOWN, nodePos, lightState } from './town.js';
+
+const HR = TOWN.road / 2, WALK = HR + 1.5; // ligne de marche à 5 m de l'axe de la rue
+const N = 56;
+const _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion();
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const PERS = [
+  { mood: 'tranquille', speed: 1.25, react: 0.45, fear: 0.4, curious: 0.4, temper: 0.2, jay: 0.05, w: 4 },
+  { mood: 'pressé', speed: 1.65, react: 0.35, fear: 0.3, curious: 0.15, temper: 0.5, jay: 0.5, w: 2 },
+  { mood: 'curieux', speed: 1.2, react: 0.45, fear: 0.2, curious: 0.95, temper: 0.2, jay: 0.1, w: 1.5 },
+  { mood: 'peureux', speed: 1.3, react: 0.25, fear: 0.95, curious: 0.1, temper: 0.05, jay: 0, w: 1.5 },
+  { mood: 'râleur', speed: 1.35, react: 0.4, fear: 0.3, curious: 0.5, temper: 0.95, jay: 0.3, w: 1.5 },
+  { mood: 'âgé', speed: 0.85, react: 0.8, fear: 0.6, curious: 0.5, temper: 0.4, jay: 0, w: 1.2 },
+  { mood: 'écouteurs', speed: 1.35, react: 0.7, fear: 0.4, curious: 0.2, temper: 0.2, jay: 0.2, w: 1.2, deaf: true },
+];
+const L = {
+  dodge: ['Attention !!', 'Hé !!', 'Ouah !', 'Mais ça va pas ?!', 'Il a failli m’écraser !'],
+  sidewalk: ['Il roule sur le trottoir !!', 'Au secours !', 'Courez !!'],
+  horn: { tranquille: ['Oh, pardon…'], pressé: ['Ouais ouais, ça va !'], curieux: ['Hein ? Quoi ?'], peureux: ['Aah ! Vous m’avez fait peur !'], râleur: ['Klaxonne pas, abruti !', 'T’es pressé ou quoi ?!'], âgé: ['Jeune homme, un peu de patience !'] },
+  crash: ['Oh mon Dieu !!', 'Il y a eu un accident !', 'Vous avez vu ça ?!', 'Appelez les secours !'],
+  film: ['Je filme, je filme…', 'Ça va faire le buzz…', '(sort son téléphone)'],
+  help: ['Ça va là-dedans ?!', 'Ne bougez pas, j’appelle le 112 !', 'Il faut l’aider !'],
+  hitScream: ['AAAH !!', 'Oh non !! Il l’a renversé !!', 'Appelez une ambulance !!'],
+  flee: ['Il prend la fuite !!', 'Revenez !! Il a renversé quelqu’un !', 'Notez la plaque !!'],
+  angry: ['Espèce de malade !!', 'Tu vas tuer quelqu’un !', 'Fais attention !!'],
+};
+const SKIN = [0xf1c8a8, 0xe0ac88, 0xc68e62, 0x8d5a3b, 0x5c3a24], HAIR = [0x1d1510, 0x3b2a1e, 0x6b4a2b, 0xc9a35a, 0x8a8a8a, 0x2b1b12];
+const SHIRT = [0x2b3f63, 0x8a1f1f, 0x2d6a4f, 0xd8d2c4, 0x333333, 0xcf8f2e, 0x6b3fa0, 0x1f7ab8, 0xb8b0a0], PANTS = [0x23293a, 0x3a3a3a, 0x5a4a3a, 0x1b2a4a, 0x6b6b60];
+
+export class Peds {
+  constructor(o) {
+    Object.assign(this, o); this.list = []; this.rags = []; this.t = 0;
+    const mat = () => new THREE.MeshStandardMaterial({ roughness: 0.85 });
+    const parts = {
+      head: [new THREE.SphereGeometry(0.105, 12, 10).scale(0.9, 1.1, 1), 1], hair: [new THREE.SphereGeometry(0.112, 12, 8, 0, Math.PI * 2, 0, 1.25), 1],
+      torso: [new THREE.CapsuleGeometry(0.16, 0.3, 4, 10).scale(1.15, 1, 0.72), 1], hips: [new THREE.BoxGeometry(0.34, 0.18, 0.22), 1],
+      thigh: [new THREE.CapsuleGeometry(0.075, 0.3, 4, 8), 2], shin: [new THREE.CapsuleGeometry(0.06, 0.32, 4, 8), 2],
+      uarm: [new THREE.CapsuleGeometry(0.05, 0.2, 4, 8), 2], farm: [new THREE.CapsuleGeometry(0.044, 0.18, 4, 8), 2],
+    };
+    this.im = {};
+    for (const [k, [g, mult]] of Object.entries(parts)) {
+      const m = new THREE.InstancedMesh(g, mat(), N * mult); m.castShadow = true; m.frustumCulled = false; m.count = N * mult;
+      for (let i = 0; i < N * mult; i++) { m.setMatrixAt(i, _m.makeScale(0, 0, 0)); m.setColorAt(i, new THREE.Color(0xffffff)); }
+      this.scene.add(m); this.im[k] = m;
+    }
+    // squelette modèle (calcul des matrices de chaque membre)
+    const o3 = () => new THREE.Object3D();
+    const S = this.S = { root: o3(), pelvis: o3(), torso: o3(), head: o3(), sL: o3(), sR: o3(), eL: o3(), eR: o3(), hL: o3(), hR: o3(), kL: o3(), kR: o3(),
+      mTorso: o3(), mHead: o3(), mHair: o3(), mHips: o3(), mUL: o3(), mUR: o3(), mFL: o3(), mFR: o3(), mThL: o3(), mThR: o3(), mShL: o3(), mShR: o3() };
+    S.root.add(S.pelvis); S.pelvis.position.y = 0.95; S.pelvis.add(S.torso, S.hL, S.hR, S.mHips);
+    S.torso.position.y = 0.06; S.torso.add(S.mTorso, S.head, S.sL, S.sR); S.mTorso.position.y = 0.27;
+    S.head.position.y = 0.56; S.head.add(S.mHead, S.mHair); S.mHead.position.y = 0.11; S.mHair.position.set(0, 0.14, -0.01);
+    for (const [s, e, mu, mf, x] of [[S.sL, S.eL, S.mUL, S.mFL, 0.22], [S.sR, S.eR, S.mUR, S.mFR, -0.22]]) { s.position.set(x, 0.48, 0); s.add(mu, e); mu.position.y = -0.15; e.position.y = -0.3; e.add(mf); mf.position.y = -0.13; }
+    for (const [h, k, mt, ms, x] of [[S.hL, S.kL, S.mThL, S.mShL, 0.1], [S.hR, S.kR, S.mThR, S.mShR, -0.1]]) { h.position.set(x, -0.02, 0); h.add(mt, k); mt.position.y = -0.22; k.position.y = -0.45; k.add(ms); ms.position.y = -0.22; }
+  }
+
+  // ---------- réseau des trottoirs ----------
+  corner(i, j, sx, sz) { const n = nodePos(i, j); return new THREE.Vector3(n.x + sx * WALK, 0.14, n.z + sz * WALK); }
+  inGrid(i, j) { return i >= 0 && j >= 0 && i < TOWN.NX && j < TOWN.NZ; }
+  nextFrom(p) { // depuis un coin (i,j,sx,sz) : longer le trottoir ou traverser une rue
+    const o = [];
+    if (this.inGrid(p.i + p.sx, p.j)) o.push({ i: p.i + p.sx, j: p.j, sx: -p.sx, sz: p.sz, cross: false });
+    if (this.inGrid(p.i, p.j + p.sz)) o.push({ i: p.i, j: p.j + p.sz, sx: p.sx, sz: -p.sz, cross: false });
+    o.push({ i: p.i, j: p.j, sx: -p.sx, sz: p.sz, cross: 'x' }); // traverse la rue nord-sud (marche selon x)
+    o.push({ i: p.i, j: p.j, sx: p.sx, sz: -p.sz, cross: 'z' }); // traverse la rue est-ouest (marche selon z)
+    const f = o.filter(q => !(p.prev && q.i === p.prev.i && q.j === p.prev.j && q.sx === p.prev.sx && q.sz === p.prev.sz));
+    return pick(f.length ? f : o);
+  }
+
+  spawn(P) {
+    for (let tries = 0; tries < 12; tries++) {
+      const i = Math.floor(Math.random() * TOWN.NX), j = Math.floor(Math.random() * TOWN.NZ), sx = Math.random() < 0.5 ? 1 : -1, sz = Math.random() < 0.5 ? 1 : -1;
+      const nxt = this.inGrid(i + sx, j) ? { i: i + sx, j, sx: -sx, sz } : this.inGrid(i, j + sz) ? { i, j: j + sz, sx, sz: -sz } : null; if (!nxt) continue;
+      const a = this.corner(i, j, sx, sz), b = this.corner(nxt.i, nxt.j, nxt.sx, nxt.sz), pos = a.clone().lerp(b, Math.random());
+      const d = pos.distanceTo(P.curPos); if (d < 40 || d > 130) continue;
+      const free = this.list.findIndex(p => !p.alive); const idx = free >= 0 ? free : this.list.length; if (idx >= N) return;
+      let tot = PERS.reduce((s, q) => s + q.w, 0), r = Math.random() * tot; const per = PERS.find(q => (r -= q.w) < 0) || PERS[0];
+      const ped = { idx, alive: true, per, pos, yaw: 0, speed: per.speed * (0.9 + Math.random() * 0.2), phase: Math.random() * 6, state: 'walk', stT: 0, from: { i, j, sx, sz }, to: nxt, look: null, sayCd: 0, react: -1, scale: 0.92 + Math.random() * 0.16,
+        anchor: { mesh: { position: new THREE.Vector3(), parent: true } } };
+      ped.to.prev = ped.from;
+      this.list[idx] = ped; this.colorize(ped); return ped;
+    }
+  }
+  colorize(p) {
+    const c = new THREE.Color(), set = (k, i, col) => this.im[k].setColorAt(i, c.set(col));
+    const skin = pick(SKIN), shirt = pick(SHIRT), pants = pick(PANTS), hair = p.per.mood === 'âgé' ? 0xb8b8b8 : pick(HAIR);
+    set('head', p.idx, skin); set('hair', p.idx, hair); set('torso', p.idx, shirt); set('hips', p.idx, pants);
+    for (const s of [0, 1]) { set('thigh', p.idx * 2 + s, pants); set('shin', p.idx * 2 + s, pants); set('uarm', p.idx * 2 + s, shirt); set('farm', p.idx * 2 + s, skin); }
+    for (const m of Object.values(this.im)) m.instanceColor.needsUpdate = true;
+    p.colors = { skin, shirt, pants };
+  }
+  say(p, lines, force) { if (!force && p.sayCd > 0) return; p.sayCd = 7; this.sayFn(p.anchor, `${p.per.mood === 'âgé' ? 'Passant âgé' : 'Passant'} (${p.per.mood}) : ${typeof lines === 'string' ? lines : pick(lines)}`); }
+  near(pos, r) { return this.list.filter(p => p.alive && p.state !== 'down' && p.pos.distanceTo(pos) < r); }
+  onRoad(p) { // est-il sur la chaussée ?
+    const fx = ((p.pos.x - TOWN.x0) / TOWN.S), fz = ((p.pos.z - TOWN.z0) / TOWN.S);
+    return Math.abs(fx - Math.round(fx)) * TOWN.S < HR + 0.2 || Math.abs(fz - Math.round(fz)) * TOWN.S < HR + 0.2;
+  }
+
+  // ---------- événements ----------
+  onHorn(pos) {
+    for (const p of this.near(pos, 16)) {
+      if (p.per.deaf) continue;
+      p.look = pos.clone(); p.lookT = 2;
+      if (p.per.temper > 0.8) { p.state = 'angry'; p.stT = 0; this.say(p, L.horn.râleur, true); }
+      else if (Math.random() < 0.5) this.say(p, L.horn[p.per.mood] || L.horn.tranquille);
+      if (p.per.fear > 0.8) { p.jump = 0.35; }
+    }
+  }
+  onCrash(pos, mag) {
+    for (const p of this.near(pos, 45)) {
+      if (p.state === 'down') continue;
+      p.look = pos.clone(); p.lookT = 6; p.reactDelay = p.per.react + Math.random() * 0.4;
+      const dist = p.pos.distanceTo(pos);
+      if (p.per.fear > 0.8 && dist < 25) { p.pending = { state: 'flee', from: pos.clone(), t: 4 }; }
+      else if (p.per.curious > 0.6 || (mag > 8 && Math.random() < 0.5)) { p.pending = { state: 'watch', at: pos.clone(), t: 25 }; }
+      if (Math.random() < 0.5) setTimeout(() => this.say(p, mag > 8 ? L.help : L.crash), 400 + Math.random() * 900);
+    }
+  }
+
+  // ---------- percuté : poupée de chiffon ----------
+  knockDown(p, car, rel) {
+    const P = this.player(), v = car.body.linvel(), sp = Math.hypot(v.x, v.z);
+    p.state = 'down'; this.hide(p);
+    const R = this.R, world = this.world, segs = [];
+    const fw = _v.set(v.x, 0, v.z).normalize(), up = new THREE.Vector3(0, 1, 0), lf = new THREE.Vector3(-fw.z, 0, fw.x);
+    const mk = (pos, r, half, mass, col, axis) => {
+      const b = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(pos.x, pos.y, pos.z).setRotation(new THREE.Quaternion().setFromUnitVectors(up, axis || up)).setAngularDamping(0.5).setCcdEnabled(true));
+      const c = world.createCollider((half > 0 ? R.ColliderDesc.capsule(half, r) : R.ColliderDesc.ball(r)).setMass(mass).setFriction(0.8).setRestitution(0.1).setCollisionGroups((0x0004 << 16) | 0xFFF9), b);
+      // projeté : un peu plus vite que la voiture, vers le haut (sur le capot / par-dessus à grande vitesse)
+      b.setLinvel({ x: v.x * (0.9 + Math.random() * 0.25), y: 1 + sp * 0.18, z: v.z * (0.9 + Math.random() * 0.25) }, true);
+      b.setAngvel({ x: (Math.random() - 0.5) * sp * 0.6, y: (Math.random() - 0.5) * 2, z: (Math.random() - 0.5) * sp * 0.6 }, true);
+      const m = new THREE.Mesh(half > 0 ? new THREE.CapsuleGeometry(r, half * 2, 4, 10) : new THREE.SphereGeometry(r, 12, 10), new THREE.MeshStandardMaterial({ color: col, roughness: 0.85 })); m.castShadow = true; this.scene.add(m);
+      const o = { body: b, col: c, mesh: m }; segs.push(o); this.dyn.push(o); return o;
+    };
+    const base = p.pos.clone(), s = p.scale;
+    const torso = mk(base.clone().add(_v2.set(0, 1.25 * s, 0)), 0.17, 0.16, 32, p.colors.shirt);
+    const head = mk(base.clone().add(_v2.set(0, 1.65 * s, 0)), 0.11, 0, 5, p.colors.skin);
+    const hips = mk(base.clone().add(_v2.set(0, 0.93 * s, 0)), 0.15, 0.06, 14, p.colors.pants, lf);
+    const J = (a, b, pa, pb) => world.createImpulseJoint(R.JointData.spherical(pa, pb), a.body, b.body, true);
+    J(torso, head, { x: 0, y: 0.36, z: 0 }, { x: 0, y: -0.12, z: 0 }); J(torso, hips, { x: 0, y: -0.3, z: 0 }, { x: 0, y: 0, z: 0 });
+    for (const sx of [1, -1]) {
+      const arm = mk(base.clone().add(_v2.set(0, 1.2 * s, 0)).addScaledVector(lf, sx * 0.28), 0.05, 0.27, 4, p.colors.shirt);
+      const leg = mk(base.clone().add(_v2.set(0, 0.48 * s, 0)).addScaledVector(lf, sx * 0.1), 0.075, 0.38, 13, p.colors.pants);
+      J(torso, arm, { x: sx * 0.24, y: 0.22, z: 0 }, { x: 0, y: 0.3, z: 0 }); J(hips, leg, { x: sx * 0.1, y: 0, z: 0 }, { x: 0, y: 0.42, z: 0 });
+    }
+    const rag = { segs, t: 0, ped: p }; this.rags.push(rag); p.rag = rag;
+    // la voiture est marquée : capot enfoncé, pare-brise étoilé si la tête l'a heurté
+    const inv = car.curQuat.clone().invert(), lp = rel.clone().applyQuaternion(inv), ld = _v2.set(v.x, 0, v.z).normalize().negate().applyQuaternion(inv);
+    lp.y = 0.1; car.deform(lp, ld, Math.min(0.12, 0.02 + sp * 0.006), 0.45);
+    if (sp > 8) { const ws = car.parts.find(q => q.key === 'pare-brise' || q.name === 'pare-brise'); if (ws && ws.attached && !ws.cracked) car.crack(ws, ws.center); }
+    this.thud?.(p.pos, sp);
+    // témoins
+    for (const q of this.near(p.pos, 35)) {
+      if (q === p) continue; q.look = p.pos.clone(); q.lookT = 8;
+      setTimeout(() => this.say(q, L.hitScream, true), 200 + Math.random() * 700);
+      if (q.per.fear > 0.8) q.pending = { state: 'flee', from: p.pos.clone(), t: 5 };
+      else q.pending = { state: 'watch', at: p.pos.clone(), t: 40, help: true };
+    }
+    if (car === P) this.hitRun = { pos: p.pos.clone(), t: 0 };
+    // un PNJ automobiliste qui renverse quelqu'un s'arrête, choqué
+    if (car.ai) { car.ai.mode = 'stopped'; car.ai.modeT = 0; car.ai.say(['Oh non… oh non non non…', 'Il a surgi de nulle part !', 'Appelez une ambulance !!'], true); }
+  }
+  hide(p) { const z = _m.makeScale(0, 0, 0); for (const [k, m] of Object.entries(this.im)) { const mult = ['thigh', 'shin', 'uarm', 'farm'].includes(k) ? 2 : 1; for (let s = 0; s < mult; s++) m.setMatrixAt(p.idx * mult + s, z); m.instanceMatrix.needsUpdate = true; } }
+
+  // ---------- mise à jour ----------
+  update(dt, inTown) {
+    const P = this.player(); this.t += dt;
+    if (!inTown) { if (this.list.some(p => p.alive)) this.clear(); return; }
+    if (this.list.filter(p => p.alive).length < 42 && Math.random() < dt * 6) this.spawn(P);
+    for (const r of [...this.rags]) { r.t += dt; if (r.t > 0.25 && !r.solid) { r.solid = true; r.segs.forEach(s => s.col.setCollisionGroups((0x0004 << 16) | 0xFFFB)); } }
+    // délit de fuite : si le joueur s'éloigne après avoir renversé quelqu'un
+    if (this.hitRun) { this.hitRun.t += dt; if (this.hitRun.t > 3 && P.curPos.distanceTo(this.hitRun.pos) > 25 && !this.hitRun.said) { this.hitRun.said = true; const w = this.near(this.hitRun.pos, 40)[0]; if (w) this.say(w, L.flee, true); } if (this.hitRun.t > 30) this.hitRun = null; }
+    for (const p of this.list) {
+      if (!p.alive) continue;
+      const d = p.pos.distanceTo(P.curPos);
+      if (d > 170) { if (p.state === 'down') this.removeRag(p); p.alive = false; this.hide(p); continue; }
+      if (p.state === 'down') continue;
+      p.sayCd -= dt; p.stT += dt; if (p.lookT > 0) p.lookT -= dt; else p.look = null;
+      if (p.pending) { p.reactDelay = (p.reactDelay ?? p.per.react) - dt; if (p.reactDelay <= 0) { Object.assign(p, { state: p.pending.state, stT: 0, target: p.pending.at || null, fleeFrom: p.pending.from || null, stDur: p.pending.t, helpMode: p.pending.help }); if (p.state === 'watch' && p.per.curious > 0.6 && !p.pending.help && Math.random() < 0.6) this.say(p, L.film); p.pending = null; p.reactDelay = null; } }
+      this.perceive(p, dt);
+      this.move(p, dt);
+      this.collide(p);
+      this.pose(p, dt);
+    }
+    for (const m of Object.values(this.im)) m.instanceMatrix.needsUpdate = true;
+  }
+  perceive(p, dt) { // danger : une voiture qui va me passer dessus
+    if (p.state === 'dodge' || p.state === 'flee') return;
+    for (const c of this.cars) {
+      const rel = _v.copy(p.pos).sub(c.curPos); rel.y = 0; const dd = rel.length(); if (dd > 30) continue;
+      const v = c.body.linvel(), sp = Math.hypot(v.x, v.z); if (sp < 2.5) continue;
+      const vx = v.x / sp, vz = v.z / sp, ahead = rel.x * vx + rel.z * vz, lat = Math.abs(rel.x * vz - rel.z * vx), ttc = ahead / sp;
+      // voiture qui roule sur le trottoir près de moi
+      const onWalk = !this.carOnRoad(c);
+      if (onWalk && dd < 14 && ahead > -2) { p.state = 'flee'; p.stT = 0; p.fleeFrom = c.curPos.clone(); p.stDur = 4; this.say(p, L.sidewalk); return; }
+      if (ahead > 0 && ttc < 1.4 && lat < 1.9) {
+        p.react = (p.react < 0 ? p.per.react * (0.8 + Math.random() * 0.5) : p.react) - dt;
+        if (p.react <= 0) { // esquive sur le côté, à l'opposé de la trajectoire
+          const side = Math.sign(rel.x * vz - rel.z * vx) || 1;
+          p.dodgeDir = new THREE.Vector3(vz * side, 0, -vx * side).normalize(); p.state = 'dodge'; p.stT = 0; p.react = -1;
+          this.say(p, L.dodge, true); if (p.per.temper > 0.6) p.afterDodge = 'angry';
+          p.look = c.curPos.clone(); p.lookT = 3; return;
+        }
+      }
+    }
+  }
+  carOnRoad(c) { const fx = (c.curPos.x - TOWN.x0) / TOWN.S, fz = (c.curPos.z - TOWN.z0) / TOWN.S; return Math.abs(fx - Math.round(fx)) * TOWN.S < HR + 0.6 || Math.abs(fz - Math.round(fz)) * TOWN.S < HR + 0.6 || c.curPos.z > TOWN.z0 + (TOWN.NZ - 1) * TOWN.S + 30 || c.curPos.z < TOWN.z0 - 30; }
+  move(p, dt) {
+    let sp = 0, dir = null;
+    if (p.state === 'walk' || p.state === 'cross') {
+      const tgt = this.corner(p.to.i, p.to.j, p.to.sx, p.to.sz);
+      dir = _v2.copy(tgt).sub(p.pos); dir.y = 0; const dist = dir.length(); dir.normalize(); sp = p.speed;
+      if (dist < 0.4) {
+        p.from = p.to; p.state = 'walk';
+        const nx = this.nextFrom(p.from); nx.prev = p.from;
+        if (nx.cross) { p.next = nx; p.state = 'wait'; p.stT = 0; }
+        else p.to = nx;
+      }
+    } else if (p.state === 'wait') { // au bord du passage piéton : feu piéton ou voie libre
+      const nx = p.next, node = this.town.nodes[nx.i]?.[nx.j], crossNS = nx.cross === 'x';
+      let ok;
+      if (node?.lights) ok = lightState(node, crossNS, this.clock()) === 'R' && lightState(node, !crossNS, this.clock()) === 'G' ? true : false;
+      else ok = !this.carsNear(this.corner(nx.i, nx.j, nx.sx, nx.sz).lerp(p.pos, 0.5), 22);
+      if (!ok && p.per.jay > 0.3 && p.stT > 4 && !this.carsNear(p.pos, 30)) ok = true; // traverse hors feu si personne
+      if (ok || p.stT > 40) { p.to = nx; p.state = 'cross'; p.speed = p.per.speed * (p.per.mood === 'âgé' ? 1 : 1.15); }
+      if (p.stT > 2 && !ok) p.look = this.corner(nx.i, nx.j, 0, 0), p.lookT = 1;
+    } else if (p.state === 'dodge') {
+      dir = p.dodgeDir; sp = 4.2; if (p.stT > 0.55) { p.state = p.afterDodge || 'walk'; p.stT = 0; p.afterDodge = null; if (p.state === 'angry') this.say(p, L.angry); }
+    } else if (p.state === 'flee') {
+      dir = _v2.copy(p.pos).sub(p.fleeFrom || p.pos); dir.y = 0; if (dir.lengthSq() < 0.01) dir.set(1, 0, 0); dir.normalize(); sp = 4.3;
+      if (p.stT > (p.stDur || 4)) { p.state = 'walk'; p.stT = 0; }
+    } else if (p.state === 'watch') { // approche pour regarder / aider / filmer
+      dir = _v2.copy(p.target).sub(p.pos); dir.y = 0; const dist = dir.length(); dir.normalize(); sp = dist > (p.helpMode ? 2.2 : 7) ? (p.helpMode ? 3.2 : 1.6) : 0;
+      p.look = p.target; p.lookT = 1;
+      if (p.stT > (p.stDur || 25)) { p.state = 'walk'; p.stT = 0; }
+    } else if (p.state === 'angry') { sp = 0; if (p.stT > 3.5) { p.state = 'walk'; p.stT = 0; } }
+    if (dir && sp > 0) {
+      // évite les autres piétons (et ne marche pas dans une voiture arrêtée)
+      for (const q of this.list) { if (q === p || !q.alive || q.state === 'down') continue; _v.copy(p.pos).sub(q.pos); const dq = _v.length(); if (dq < 0.7 && dq > 0.01) dir.addScaledVector(_v.normalize(), 0.6 * (0.7 - dq)); }
+      dir.y = 0; dir.normalize();
+      p.pos.addScaledVector(dir, sp * dt);
+      const yaw = Math.atan2(dir.x, dir.z); let dy = yaw - p.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.yaw += dy * Math.min(1, dt * 10);
+    }
+    p.curSpeed = sp;
+    // hauteur : sur le trottoir 14 cm, sur la chaussée 0
+    p.pos.y += ((this.onRoad(p) ? 0.01 : 0.14) - p.pos.y) * Math.min(1, dt * 12);
+  }
+  carsNear(pos, r) { return this.cars.some(c => c.curPos.distanceTo(pos) < r && Math.abs(c.speed) > 1); }
+  collide(p) {
+    for (const c of this.cars) {
+      const rel = _v.copy(p.pos).sub(c.curPos); if (rel.lengthSq() > 30) continue;
+      const loc = rel.clone().applyQuaternion(_q.copy(c.curQuat).invert());
+      const hw = 0.9 * c.k[0] + 0.22, hl = 2.2 * c.k[2] + 0.22;
+      if (Math.abs(loc.x) < hw && Math.abs(loc.z) < hl && loc.y > -1.5 && loc.y < 1.5) {
+        const v = c.body.linvel(), sp = Math.hypot(v.x, v.z);
+        if (sp > 2.2) { this.knockDown(p, c, rel.clone()); return; }
+        // poussé doucement : il recule et râle
+        const push = _v2.set(loc.x, 0, 0).applyQuaternion(c.curQuat); push.y = 0; if (push.lengthSq() < 1e-4) push.set(1, 0, 0); p.pos.addScaledVector(push.normalize(), 0.06);
+        if (p.state !== 'angry' && sp > 0.4) { p.state = 'angry'; p.stT = 0; p.look = c.curPos.clone(); p.lookT = 3; this.say(p, L.angry, true); }
+      }
+    }
+  }
+  pose(p, dt) { // squelette → matrices des instances
+    const S = this.S, run = p.curSpeed > 2.5, walk = p.curSpeed > 0.1;
+    p.phase += (walk ? p.curSpeed * (run ? 2.2 : 3.6) : 0) * dt;
+    const sw = Math.sin(p.phase), amp = run ? 0.85 : walk ? 0.42 : 0;
+    S.root.position.copy(p.pos); S.root.rotation.set(0, p.yaw, 0); S.root.scale.setScalar(p.scale);
+    S.pelvis.position.y = 0.95 + (walk ? Math.abs(Math.cos(p.phase)) * (run ? 0.06 : 0.025) : 0) - (p.jump > 0 ? 0 : 0);
+    if (p.jump > 0) { p.jump -= dt; S.pelvis.position.y += Math.sin(p.jump / 0.35 * Math.PI) * 0.25; }
+    S.torso.rotation.set(run ? 0.22 : (p.per.mood === 'âgé' ? 0.15 : 0.03), 0, 0);
+    S.hL.rotation.set(sw * amp, 0, 0); S.hR.rotation.set(-sw * amp, 0, 0);
+    S.kL.rotation.set(-Math.max(0, -Math.sin(p.phase - 0.6)) * (run ? 1.4 : 0.7), 0, 0); S.kR.rotation.set(-Math.max(0, Math.sin(p.phase - 0.6)) * (run ? 1.4 : 0.7), 0, 0);
+    S.sL.rotation.set(-sw * amp * 0.8, 0, 0.08); S.sR.rotation.set(sw * amp * 0.8, 0, -0.08);
+    S.eL.rotation.set(run ? -1.3 : -0.25, 0, 0); S.eR.rotation.set(run ? -1.3 : -0.25, 0, 0);
+    if (p.state === 'watch' && p.per.curious > 0.6 && !p.helpMode) { S.sR.rotation.set(-1.35, 0, -0.2); S.eR.rotation.set(-0.7, 0, 0); } // filme avec son téléphone
+    if (p.state === 'angry') { S.sR.rotation.set(-2.8 + Math.sin(this.t * 18) * 0.25, 0, -0.3); S.eR.rotation.set(-0.5, 0, 0); }
+    if (p.state === 'wait' && p.per.mood === 'écouteurs') { S.sL.rotation.set(-0.9, 0, 0.1); S.eL.rotation.set(-1.6, 0, 0); } // regarde son téléphone
+    // tête : regarde ce qui l'intéresse
+    if (p.look) { const to = _v.copy(p.look).sub(p.pos); const a = Math.atan2(to.x, to.z) - p.yaw; S.head.rotation.set(0, THREE.MathUtils.clamp(Math.atan2(Math.sin(a), Math.cos(a)), -1.3, 1.3), 0); }
+    else S.head.rotation.set(0, Math.sin(this.t * 0.3 + p.idx) * 0.3, 0);
+    S.root.updateMatrixWorld(true);
+    const put = (k, i, o) => this.im[k].setMatrixAt(i, o.matrixWorld);
+    put('torso', p.idx, S.mTorso); put('head', p.idx, S.mHead); put('hair', p.idx, S.mHair); put('hips', p.idx, S.pelvis);
+    put('uarm', p.idx * 2, S.mUL); put('uarm', p.idx * 2 + 1, S.mUR); put('farm', p.idx * 2, S.mFL); put('farm', p.idx * 2 + 1, S.mFR);
+    put('thigh', p.idx * 2, S.mThL); put('thigh', p.idx * 2 + 1, S.mThR); put('shin', p.idx * 2, S.mShL); put('shin', p.idx * 2 + 1, S.mShR);
+    p.anchor.mesh.position.set(p.pos.x, p.pos.y + 1.2, p.pos.z);
+  }
+  removeRag(p) { const r = p.rag; if (!r) return; for (const s of r.segs) { this.world.removeRigidBody(s.body); this.scene.remove(s.mesh); const i = this.dyn.indexOf(s); if (i >= 0) this.dyn.splice(i, 1); } this.rags.splice(this.rags.indexOf(r), 1); p.rag = null; }
+  clear() { for (const p of this.list) { if (!p.alive) continue; if (p.rag) this.removeRag(p); p.alive = false; this.hide(p); } }
+}
