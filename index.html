@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CRASH LAB</title>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+  "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.14.0/rapier.es.js"
+} }
+</script>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#9fb4c8;font-family:system-ui,sans-serif;color:#fff;user-select:none}
+canvas{display:block}
+#hud{position:fixed;left:16px;bottom:16px;background:rgba(10,14,20,.7);padding:12px 16px;border-radius:10px;min-width:190px}
+#spd{font-size:42px;font-weight:800;line-height:1}
+#spd small{font-size:14px;opacity:.7}
+.bar{height:8px;background:rgba(255,255,255,.15);border-radius:4px;margin:6px 0 2px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#ffd23a,#ff3b2f)}
+#help{position:fixed;right:16px;top:16px;background:rgba(10,14,20,.7);padding:10px 14px;border-radius:10px;font-size:13px;line-height:1.6}
+#shock{position:fixed;left:50%;top:18%;transform:translateX(-50%);font-size:40px;font-weight:900;color:#ff4a3a;text-shadow:0 3px 12px #000;opacity:0;transition:opacity .4s}
+#slow{position:fixed;left:50%;top:16px;transform:translateX(-50%);font-weight:800;color:#7fd0ff;display:none}
+#load{position:fixed;inset:0;display:grid;place-items:center;background:#0d1117;font-size:28px;font-weight:800;letter-spacing:.1em}
+</style>
+</head>
+<body>
+<div id="load">CRASH LAB…</div>
+<div id="hud"><div id="spd">0 <small>km/h</small></div><div>Dégâts <b id="dmgT">0 %</b></div><div class="bar"><i id="dmgB"></i></div><div id="gT" style="font-size:13px;opacity:.8">Dernier choc : —</div></div>
+<div id="help"><b>CRASH LAB</b> <span style="opacity:.6">(H : masquer)</span><br>ZQSD / flèches : conduire<br>Espace : frein à main<br>R : réparer + replacer<br>1-9 : changer de voiture (vrais modèles)<br>E : poser une voiture devant<br>T : ralenti<br><b>P : replay du dernier crash</b><br><b>M : menu (modèles, crash tests, ralenti)</b><br>L : relancer le crash test (+ / - : vitesse)<br>C : caméra (poursuite / capot / côté / intérieur / libre)<br>Souris (clic maintenu) : tourner autour<br><span style="opacity:.55;font-size:11px">Voitures : « Low poly model » par Daniel Zhabotinsky (Sketchfab), CC-BY 4.0</span></div>
+<div id="cam" style="position:fixed;left:16px;top:16px;background:rgba(10,14,20,.7);padding:6px 12px;border-radius:8px;font-size:13px">Caméra : poursuite</div>
+<div id="test" style="position:fixed;left:16px;top:52px;background:rgba(10,14,20,.7);padding:6px 12px;border-radius:8px;font-size:13px">Crash test (L) : Frontal 100 % (mur), 56 km/h</div>
+<div id="model" style="position:fixed;left:16px;top:88px;background:rgba(10,14,20,.7);padding:6px 12px;border-radius:8px;font-size:13px">Modèle : Milano 1995 (compacte) — 1380 kg, 190 ch</div>
+<div id="load2" style="position:fixed;left:50%;top:40%;transform:translateX(-50%);background:rgba(10,14,20,.85);padding:10px 18px;border-radius:10px;display:none">Chargement…</div>
+<div id="rp" style="position:fixed;left:50%;bottom:22px;transform:translateX(-50%);width:min(560px,80vw);background:rgba(10,14,20,.8);padding:10px 14px;border-radius:10px;display:none;z-index:15">
+<div id="rpTxt" style="font-weight:800;color:#ff6a4a;letter-spacing:.04em">REPLAY</div>
+<div style="height:5px;background:rgba(255,255,255,.15);border-radius:3px;margin:7px 0 5px;overflow:hidden"><i id="rpBar" style="display:block;height:100%;width:0;background:#ff6a4a"></i></div>
+<div style="font-size:12px;opacity:.7">P : quitter · T : vitesse · C : caméra · Espace : pause · ←/→ : avancer/reculer · souris : tourner</div></div>
+<div id="rpHint" style="position:fixed;left:50%;top:28%;transform:translateX(-50%);background:rgba(10,14,20,.75);padding:6px 14px;border-radius:8px;font-weight:700;opacity:0;transition:opacity .4s">P : revoir le crash au ralenti</div>
+<div id="shock"></div><div id="slow">RALENTI ×0.25</div>
+<script type="module">
+// charge le jeu (anti-cache) ; réessaie si la connexion locale est coupée
+const load = n => import('./main.js?v=' + Date.now()).catch(e => { if (n > 0) setTimeout(() => load(n - 1), 400); else document.getElementById('load').textContent = 'Erreur de chargement : ' + e.message; });
+load(4);
+</script>
+</body>
+</html>
