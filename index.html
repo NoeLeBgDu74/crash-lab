@@ -39,6 +39,7 @@ body.touch #hud{left:calc(10px + env(safe-area-inset-left));top:calc(8px + env(s
 body.touch #spd{font-size:22px}body.touch #shock{font-size:22px;top:16%}body.touch #rp{bottom:auto;top:52px;width:70vw}body.touch #rp div:last-child{display:none}
 body.touch .bub{font-size:11px;max-width:200px}body.touch #rpHint{top:20%;font-size:12px}
 #rot{display:none}@media (orientation:portrait){body.touch #rot{display:grid;position:fixed;inset:0;place-items:center;background:rgba(10,14,20,.92);z-index:40;font-size:20px;font-weight:700;text-align:center;padding:30px}}
+.plabel{position:fixed;transform:translate(-50%,-100%);background:rgba(30,110,220,.85);color:#fff;padding:2px 8px;border-radius:6px;font-size:12px;font-weight:700;pointer-events:none;display:none;z-index:11}
 #load{position:fixed;inset:0;display:grid;place-items:center;background:#0d1117;font-size:28px;font-weight:800;letter-spacing:.1em}
 </style>
 </head>
@@ -57,6 +58,7 @@ body.touch .bub{font-size:11px;max-width:200px}body.touch #rpHint{top:20%;font-s
 <div id="rpHint" style="position:fixed;left:50%;top:28%;transform:translateX(-50%);background:rgba(10,14,20,.75);padding:6px 14px;border-radius:8px;font-weight:700;opacity:0;transition:opacity .4s">P : revoir le crash au ralenti</div>
 <div id="rot">📱↻<br>Tourne ton téléphone<br>en mode paysage</div>
 <div id="shock"></div><div id="slow">RALENTI ×0.25</div>
+<script src="lib/peerjs.min.js"></script>
 <script type="module">
 // charge le jeu (anti-cache) ; réessaie si la connexion locale est coupée
 const load = n => import('./main.js?v=' + Date.now()).catch(e => { if (n > 0) setTimeout(() => load(n - 1), 400); else document.getElementById('load').textContent = 'Erreur de chargement : ' + e.message; });

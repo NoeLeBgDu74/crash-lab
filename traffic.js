@@ -344,7 +344,7 @@ export class Traffic {
         if (WORKS.i === i && i2 === i && Math.min(j, j2) === WORKS.j) continue;
         const t = pick(this.REAL_KEYS); await this.ensureModel(t);
         const car = new this.Car(pos.x, pos.z, Math.atan2(dir.x, dir.z), pick(this.COLORS), false, t);
-        car.input.handbrake = false; addCarLights(car);
+        car.input.handbrake = false; addCarLights(car); car.aiKey = this.keyN = (this.keyN || 0) + 1;
         const br = new Brain(this, car); br.startOn(i, j, di, dj, frac); this.brains.push(br);
         const v = 8; car.body.setLinvel({ x: dir.x * v, y: 0, z: dir.z * v }, true); car.lastV.set(dir.x * v, 0, dir.z * v);
         break;
@@ -352,7 +352,7 @@ export class Traffic {
     } finally { this.pending--; }
   }
   update(dt) {
-    const P = this.player(); if (!P) return;
+    const P = this.player(); if (!P || this.disabled) return;
     this.t += dt;
     if (!this.inTown(P.curPos)) { if (this.brains.length) this.clear(); return; }
     // nombre de PNJ visé autour du joueur

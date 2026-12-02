@@ -7,6 +7,7 @@ const V = Date.now();
 const { loadCarModel } = await import('./realcar.js?v=' + V);
 const TOWNM = await import('./town.js?v=' + V);
 const TRAF = await import('./traffic.js?v=' + V);
+const NETM = await import('./net.js?v=' + V);
 
 await RAPIER.init();
 const R = RAPIER;
@@ -817,6 +818,7 @@ class Car {
   // déclenche un airbag (le calculateur décide en ~15 ms)
   fireBag(name) {
     const b = this.bags[name]; if (b.userData.t >= 0) return;
+    netEvent(this, { t: 'bag', b: name });
     b.userData.t = 0; b.visible = true;
     if (this.player) { airbagSound(); this.dust = 3; }
   }
@@ -835,6 +837,7 @@ class Car {
 
   // enfonce la carrosserie : p = point d'impact (repère voiture), d = direction de poussée (unitaire), amt = profondeur (m)
   deform(p, d, amt, rLat) {
+    netEvent(this, { t: 'def', p: [r3(p.x), r3(p.y), r3(p.z)], d: [r3(d.x), r3(d.y), r3(d.z)], a: r3(amt), r: r3(rLat) });
     const depthK = amt * 1.6 + 0.35, inner = rLat * 0.45;
     for (const part of this.parts) {
       if (!part.attached) continue;
@@ -892,7 +895,7 @@ class Car {
   }
 
   crack(part, hit) {
-    part.cracked = true;
+    part.cracked = true; netEvent(this, { t: 'brk', k: 'c', part: part.name });
     const t = canvasTex(256, 256, (g, w, h) => {
       g.clearRect(0, 0, w, h); g.strokeStyle = 'rgba(235,242,255,0.9)'; g.lineWidth = 1;
       const cx = w * (0.25 + Math.random() * 0.5), cy = h * (0.25 + Math.random() * 0.5);
@@ -905,6 +908,7 @@ class Car {
 
   shatter(part, vW) {
     part.attached = false; part.mesh.visible = false; part.breakStep = simStep;
+    netEvent(this, { t: 'brk', k: 's', part: part.name, v: [r2(vW.x), r2(vW.y), r2(vW.z)] });
     const pos = part.mesh.geometry.attributes.position, wp = new THREE.Vector3();
     this.mesh.updateMatrixWorld();
     for (let i = 0; i < pos.count; i += 2) { // éclats de verre sécurit (petits cubes)
@@ -916,6 +920,7 @@ class Car {
 
   detach(part, vW, d) {
     part.attached = false; part.mesh.visible = false; part.breakStep = simStep;
+    netEvent(this, { t: 'brk', k: 'd', part: part.name, v: [r2(vW.x), r2(vW.y), r2(vW.z)] });
     if (part.name === 'capot') this.hoodOff = true;
     // copie la pièce déformée en débris physique
     this.mesh.updateMatrixWorld();
@@ -934,6 +939,7 @@ class Car {
 
   loseWheel(i, vW) {
     const w = this.wheelDefs[i]; w.off = true; w.offStep = simStep; this.tireCols[i].setEnabled(false);
+    netEvent(this, { t: 'brk', k: 'w', i, v: [r2(vW.x), r2(vW.y), r2(vW.z)] });
     this.vc.setWheelRadius(i, 0.02); this.vc.setWheelSuspensionRestLength(i, 0.02); this.vc.setWheelFrictionSlip(i, 0.3);
     const m = this.wheels[i]; this.mesh.updateMatrixWorld();
     const wp = new THREE.Vector3(); m.getWorldPosition(wp); m.visible = false;
@@ -976,6 +982,7 @@ class Car {
   }
 
   repair() {
+    netEvent(this, { t: 'rep' });
     for (const part of this.parts) {
       const pos = part.mesh.geometry.attributes.position; pos.array.set(part.rest); pos.needsUpdate = true; part.mesh.geometry.computeVertexNormals();
       part.attached = true; part.mesh.visible = true; part.maxDisp = 0; part.hp = part.hp0; part.breakStep = part.crackStep = null;
@@ -1017,7 +1024,30 @@ class Car {
     this.lastV.set(0, 0, 0); this.curPos.set(x, this.bodyY + 0.3, z); this.prevPos.copy(this.curPos); this.curQuat.copy(q); this.prevQuat.copy(q);
   }
 
+  // voiture d'un autre joueur (ou PNJ de l'hôte) : on la ramène en douceur vers l'état reçu, elle reste physique (collisions)
+  stepRemote(dt) {
+    const N = this.netS; if (!N) return;
+    const s = N.s, age = Math.min(0.25, (performance.now() - N.t) / 1000), b = this.body;
+    const tx = s[0] + s[7] * age, ty = s[1] + s[8] * age, tz = s[2] + s[9] * age;
+    const p = b.translation(), ex = tx - p.x, ey = ty - p.y, ez = tz - p.z;
+    const tq = new THREE.Quaternion(s[3], s[4], s[5], s[6]).normalize();
+    if (ex * ex + ey * ey + ez * ez > 64) { b.setTranslation({ x: tx, y: ty, z: tz }, true); b.setRotation(tq, true); this.curPos.set(tx, ty, tz); this.prevPos.copy(this.curPos); this.curQuat.copy(tq); this.prevQuat.copy(tq); }
+    // rappel doux et plafonné : un choc local la pousse vraiment, puis elle rejoint l'état de son propriétaire
+    const cl = (x) => THREE.MathUtils.clamp(x, -3, 3), cv = b.linvel(), k = this.netHitT > 0 ? 0.05 : 0.3;
+    this.netHitT = (this.netHitT || 0) - dt;
+    b.setLinvel({ x: cv.x + (s[7] + cl(ex * 3) - cv.x) * k, y: cv.y + (s[8] + cl(ey * 3) - cv.y) * k, z: cv.z + (s[9] + cl(ez * 3) - cv.z) * k }, true);
+    const r = b.rotation(), e = tq.clone().multiply(new THREE.Quaternion(r.x, r.y, r.z, r.w).invert());
+    if (e.w < 0) { e.x = -e.x; e.y = -e.y; e.z = -e.z; e.w = -e.w; }
+    const ang = 2 * Math.acos(Math.min(1, e.w)), sn = Math.sqrt(Math.max(1e-9, 1 - e.w * e.w));
+    const cw = b.angvel();
+    b.setAngvel({ x: cw.x + (s[10] + e.x / sn * ang * 4 - cw.x) * k, y: cw.y + (s[11] + e.y / sn * ang * 4 - cw.y) * k, z: cw.z + (s[12] + e.z / sn * ang * 4 - cw.z) * k }, true);
+    this.steer = s[13]; this.speed = s[14];
+    for (let i = 0; i < 4; i++) { this.vc.setWheelEngineForce(i, 0); this.vc.setWheelBrake(i, 0); this.vc.setWheelSteering(i, this.wheelDefs[i].front ? this.steer : 0); }
+    this.vc.updateVehicle(dt);
+  }
+
   step(dt) {
+    if (this.remote) return this.stepRemote(dt);
     const s = this.s, b = this.body, vc = this.vc, inp = this.input;
     const v = b.linvel(), r = b.rotation();
     _q.set(r.x, r.y, r.z, r.w);
@@ -1086,6 +1116,10 @@ class Car {
     const b = this.body, p = b.translation(), q = b.rotation(), v = b.linvel();
     this.prevPos.copy(this.curPos); this.prevQuat.copy(this.curQuat);
     this.curPos.set(p.x, p.y, p.z); this.curQuat.set(q.x, q.y, q.z, q.w);
+    if (this.remote) { // ses dégâts viennent de son propriétaire ; un choc local la laisse « encaisser » un instant
+      if (Math.hypot(v.x - this.lastV.x, v.y - this.lastV.y, v.z - this.lastV.z) > 1.5) this.netHitT = 0.6;
+      this.lastV.set(v.x, v.y, v.z); return;
+    }
     // changement de vitesse anormal = choc (on retire la gravité)
     const dvx = v.x - this.lastV.x, dvy = v.y - (this.lastV.y - G * H), dvz = v.z - this.lastV.z;
     const mag = Math.hypot(dvx, dvy, dvz);
@@ -1450,6 +1484,124 @@ const traffic = new TRAF.Traffic({ cars, Car, ensureModel, REAL_KEYS, COLORS, pl
 const TOWN_SPAWN = (() => { const a = TOWNM.nodePos(4, 2); return { x: a.x - 1.75, z: a.z + 30, yaw: 0 }; })();
 function goTown() { player.repair(); player.place(TOWN_SPAWN.x, TOWN_SPAWN.z, TOWN_SPAWN.yaw); }
 function goLab() { player.repair(); player.place(0, 0, 0); traffic.clear(); }
+// ---------- multijoueur ----------
+const net = new NETM.Net();
+const remotes = new Map();   // id joueur → { car, name, type, color, label }
+const aiProxies = new Map(); // clé PNJ (chez les invités) → voiture
+let myName = localStorage.getItem('cl.name') || ('Pilote' + (100 + Math.floor(Math.random() * 900)));
+let netSendT = 0, netAiT = 0, netHiT = 0;
+const r2 = x => Math.round(x * 100) / 100, r3 = x => Math.round(x * 1000) / 1000;
+function encState(c) {
+  const p = c.curPos, q = c.curQuat, v = c.body.linvel(), w = c.body.angvel();
+  return [r2(p.x), r2(p.y), r2(p.z), r3(q.x), r3(q.y), r3(q.z), r3(q.w), r2(v.x), r2(v.y), r2(v.z), r2(w.x), r2(w.y), r2(w.z), r2(c.steer), r2(c.speed)];
+}
+function setNetState(car, s, flags = 0) { car.netS = { s, t: performance.now() }; car.netFlags = flags; }
+function netIdOf(car) { if (car === player) return 'P:' + net.id; if (car.ai) return 'A:' + car.aiKey; return null; }
+function carOfNetId(id) {
+  if (!id) return null;
+  if (id.startsWith('P:')) return remotes.get(id.slice(2))?.car;
+  if (id.startsWith('A:')) return aiProxies.get(+id.slice(2));
+  return null;
+}
+function netEvent(car, m) { if (!net.active) return; const id = netIdOf(car); if (!id) return; if (id.startsWith('A:') && !net.host) return; m.id = id; net.broadcast(m); }
+async function ensureRemote(id, type, color, name) {
+  let r = remotes.get(id);
+  if (r && r.type === type && r.car && cars.includes(r.car)) { r.name = name; r.label.textContent = name; return r; }
+  if (r?.car && cars.includes(r.car)) r.car.dispose();
+  if (!r) { const label = document.createElement('div'); label.className = 'plabel'; document.body.appendChild(label); r = { label }; remotes.set(id, r); }
+  r.type = type; r.color = color; r.name = name; r.label.textContent = name; r.car = null;
+  await ensureModel(type);
+  const car = new Car(0, -2000, 0, color, false, type); car.remote = true; car.input.handbrake = false; car.netName = name;
+  r.car = car; return r;
+}
+function removeRemote(id) { const r = remotes.get(id); if (!r) return; if (r.car && cars.includes(r.car)) r.car.dispose(); r.label.remove(); remotes.delete(id); updateNetUI(); }
+function sendHi() { net.broadcast({ t: 'hi', name: myName, type: player.type, color: player.paintColor }); }
+net.on('join', () => { sendHi(); updateNetUI(); });
+net.on('leave', id => removeRemote(id));
+net.on('closed', () => { for (const id of [...remotes.keys()]) removeRemote(id); for (const c of aiProxies.values()) c.dispose(); aiProxies.clear(); traffic.disabled = false; netStatus('Déconnecté de la partie.'); updateNetUI(); });
+net.on('error', e => netStatus(String(e)));
+net.on('msg', async m => {
+  const from = m.from;
+  if (m.t === 'hi') { await ensureRemote(from, m.type, m.color, m.name); updateNetUI(); return; }
+  if (m.t === 'left') { removeRemote(from); return; }
+  if (m.t === 'st') { const r = remotes.get(from); if (r?.car) setNetState(r.car, m.s); else if (!r) net.broadcast({ t: 'who' }); return; }
+  if (m.t === 'who') { sendHi(); return; }
+  if (m.t === 'horn') { const c = carOfNetId(m.id); if (c) hornSound(c.curPos, m.long); return; }
+  if (m.t === 'ai' && !net.host) { // PNJ calculés par l'hôte
+    const seen = new Set();
+    for (const e of m.l) {
+      const [key, type, color, flags, ...s] = e; seen.add(key);
+      let c = aiProxies.get(key);
+      if (!c) { if (aiProxies.has('pending' + key)) continue; aiProxies.set('pending' + key, 1); await ensureModel(type); aiProxies.delete('pending' + key); c = new Car(s[0], s[2], 0, color, false, type); c.remote = true; c.aiKey = key; TRAF.addCarLights(c); aiProxies.set(key, c); }
+      setNetState(c, s, flags);
+    }
+    for (const [k, c] of [...aiProxies]) if (typeof k === 'number' && !seen.has(k)) { c.dispose(); aiProxies.delete(k); }
+    return;
+  }
+  const car = carOfNetId(m.id); if (!car) return;
+  if (m.t === 'def') { car.deform(new THREE.Vector3(...m.p), new THREE.Vector3(...m.d), m.a, m.r); car.damage = Math.min(100, car.damage + m.a * 60); }
+  else if (m.t === 'brk') {
+    const part = car.byName[m.part], vW = new THREE.Vector3(...(m.v || [0, 0, 0]));
+    if (m.k === 'c' && part && !part.cracked) car.crack(part, part.center);
+    else if (m.k === 's' && part?.attached) car.shatter(part, vW);
+    else if (m.k === 'd' && part?.attached) car.detach(part, vW, new THREE.Vector3(0, 0, 1));
+    else if (m.k === 'w' && !car.wheelDefs[m.i].off) car.loseWheel(m.i, vW);
+  }
+  else if (m.t === 'rep') car.repair();
+  else if (m.t === 'bag') car.fireBag(m.b);
+});
+function netUpdate(dt) {
+  if (!net.active) return;
+  netSendT -= dt; netAiT -= dt; netHiT -= dt;
+  if (netSendT <= 0) { netSendT = 1 / 15; net.broadcast({ t: 'st', s: encState(player) }); }
+  if (netHiT <= 0) { netHiT = 3; sendHi(); }
+  if (net.host && netAiT <= 0) {
+    netAiT = 1 / 8;
+    net.broadcast({ t: 'ai', l: traffic.brains.filter(b => cars.includes(b.car)).map(b => [b.car.aiKey, b.car.type, b.car.paintColor, (b.brakeOn ? 1 : 0) | (b.hazard ? 2 : 0) | (b.blink > 0 ? 4 : 0) | (b.blink < 0 ? 8 : 0) | (b.flashT > 0 ? 16 : 0), ...encState(b.car)]) });
+  }
+  // étiquettes des autres joueurs
+  for (const r of remotes.values()) {
+    if (!r.car) continue; const p = _v.copy(r.car.mesh.position); p.y += 2.1; const d = p.distanceTo(camera.position); p.project(camera);
+    const vis = p.z < 1 && d < 150; r.label.style.display = vis ? 'block' : 'none';
+    if (vis) { r.label.style.left = ((p.x + 1) / 2 * innerWidth) + 'px'; r.label.style.top = ((1 - p.y) / 2 * innerHeight) + 'px'; }
+  }
+  // feux des PNJ répliqués
+  const blinkOn = (performance.now() / 385 | 0) % 2 === 0;
+  for (const c of aiProxies.values()) {
+    if (typeof c !== 'object' || !c.lamps) continue; const f = c.netFlags || 0;
+    for (const b of c.lamps.brake) { b.visible = true; b.material.opacity = f & 1 ? 1 : 0.35; }
+    for (const s of c.lamps.blinkL) s.visible = (f & 6) && blinkOn; for (const s of c.lamps.blinkR) s.visible = (f & 10) && blinkOn;
+    for (const h of c.lamps.head) h.visible = !!(f & 16);
+  }
+}
+// ---------- salon (menu) ----------
+function netStatus(t) { const el = document.getElementById('mNetSt'); if (el) el.textContent = t; }
+function updateNetUI() {
+  const el = document.getElementById('mNetPl'); if (!el) return;
+  if (!net.active) { el.textContent = ''; return; }
+  el.innerHTML = `<b>${net.host ? 'Hôte' : 'Invité'} — salon ${net.code}</b> · ${remotes.size + 1} joueur(s) : ` + [myName + ' (toi)', ...[...remotes.values()].map(r => r.name)].join(', ');
+}
+async function hostNet() {
+  netStatus('Création du salon…');
+  try {
+    const code = await net.hostGame(); traffic.disabled = false;
+    const link = location.origin + location.pathname + '?room=' + code;
+    netStatus(`Salon ${code} — envoie ce lien à tes amis : ${link}`);
+    document.getElementById('mNetLink').value = link; document.getElementById('mNetLink').style.display = 'block';
+    updateNetUI();
+  } catch (e) { netStatus('Impossible de créer le salon : ' + e.message); }
+}
+async function joinNet(code) {
+  if (!code) return netStatus('Entre le code du salon (4 lettres).');
+  netStatus('Connexion au salon ' + code.toUpperCase() + '…');
+  try {
+    await net.joinGame(code);
+    traffic.disabled = true; traffic.clear();
+    const off = (Math.random() - 0.5) * 40; player.repair(); player.place(TOWN_SPAWN.x, TOWN_SPAWN.z + off, 0);
+    sendHi(); netStatus('Connecté au salon ' + net.code + ' !'); updateNetUI();
+  } catch (e) { netStatus('Échec : ' + e.message); }
+}
+
 // change de modèle (touches 1-4) : la nouvelle voiture prend la place de l'ancienne
 async function switchType(t) {
   await ensureModel(t);
@@ -1459,6 +1611,7 @@ async function switchType(t) {
   player = new Car(old.curPos.x, old.curPos.z, Math.atan2(f.x, f.z), color, true, t);
   hud.model.textContent = `Modèle : ${TYPES[t].name} — ${TYPES[t].mass} kg, ${Math.round(TYPES[t].power / 736)} ch`;
   if (menuOpen) refreshMenu();
+  if (net.active) sendHi();
 }
 
 const hud = { spd: document.getElementById('spd'), dmgT: document.getElementById('dmgT'), dmgB: document.getElementById('dmgB'), gT: document.getElementById('gT'), shock: document.getElementById('shock'), slow: document.getElementById('slow'), cam: document.getElementById('cam'), test: document.getElementById('test'), model: document.getElementById('model'), rp: document.getElementById('rp'), rpTxt: document.getElementById('rpTxt'), rpBar: document.getElementById('rpBar'), rpHint: document.getElementById('rpHint') };
@@ -1580,7 +1733,7 @@ function pollPad() {
   padPrev = gp.buttons.map(x => x.value || (x.pressed ? 1 : 0));
   return out;
 }
-function playerHorn() { hornSound(player.curPos, false); traffic.onPlayerHorn?.(); }
+function playerHorn() { hornSound(player.curPos, false); traffic.onPlayerHorn?.(); netEvent(player, { t: 'horn' }); }
 addEventListener('keydown', e => { if (e.code === 'KeyK' && !e.repeat) playerHorn(); });
 
 function buildTouchUI() {
@@ -1724,6 +1877,7 @@ function frame(now) {
   }
   TOWNM.updateTown(town, traffic.t);
   updateBubbles(dt);
+  netUpdate(dt);
   updateLoops(player, dt);
   updateCamera(dt);
   hud.spd.innerHTML = `${Math.round(Math.abs(player.speed) * 3.6)} <small>km/h</small>`;
@@ -1735,6 +1889,11 @@ function frame(now) {
 // ---------- menu sandbox (M) ----------
 const menu = document.createElement('div'); menu.id = 'menu';
 menu.innerHTML = `<h2>CRASH LAB — menu</h2>
+<div class="sec">Multijoueur (jusqu'à 8 dans la même partie)</div>
+<div class="row"><input id="mNetName" maxlength="16" placeholder="Pseudo" style="flex:1;min-width:120px;width:auto;padding:7px;border-radius:8px;border:1px solid #39424f;background:#151a22;color:#fff"><button id="mNetHost">Créer une partie</button></div>
+<div class="row"><input id="mNetCode" maxlength="4" placeholder="Code" style="width:90px;padding:7px;border-radius:8px;border:1px solid #39424f;background:#151a22;color:#fff;text-transform:uppercase"><button id="mNetJoin">Rejoindre</button><button id="mNetLeave">Quitter</button></div>
+<input id="mNetLink" readonly onclick="this.select()" style="display:none;margin-top:6px;padding:6px;border-radius:8px;border:1px solid #39424f;background:#151a22;color:#9fd">
+<div id="mNetSt" class="hint"></div><div id="mNetPl" class="hint"></div>
 <div class="sec">Lieu</div><div class="row"><button id="mTown">Ville (trafic, feux, chantier)</button><button id="mLab">Labo de crash test</button></div>
 <div class="sec">Modèle</div><div class="row" id="mModels"></div>
 <div class="sec">Crash test</div><div class="row" id="mTests"></div>
@@ -1763,6 +1922,11 @@ document.getElementById('mSpd').oninput = e => { testSpeed = +e.target.value; do
 document.getElementById('mGo').onclick = () => { toggleMenu(false); crashTest(testSpeed); };
 document.getElementById('mRep').onclick = () => { toggleMenu(false); dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR' })); };
 document.getElementById('mClr').onclick = () => clearDebris();
+document.getElementById('mNetName').value = myName;
+document.getElementById('mNetName').onchange = e => { myName = e.target.value.trim().slice(0, 16) || myName; localStorage.setItem('cl.name', myName); if (net.active) sendHi(); updateNetUI(); };
+document.getElementById('mNetHost').onclick = () => hostNet();
+document.getElementById('mNetJoin').onclick = () => joinNet(document.getElementById('mNetCode').value);
+document.getElementById('mNetLeave').onclick = () => { net.leave(); for (const id of [...remotes.keys()]) removeRemote(id); for (const c of aiProxies.values()) if (typeof c === 'object') c.dispose(); aiProxies.clear(); traffic.disabled = false; netStatus('Partie quittée.'); updateNetUI(); };
 document.getElementById('mTown').onclick = () => { toggleMenu(false); goTown(); };
 document.getElementById('mLab').onclick = () => { toggleMenu(false); goLab(); };
 document.getElementById('mReplay').onclick = () => { toggleMenu(false); startReplay(); };
@@ -1774,7 +1938,8 @@ function toggleMenu(open = !menuOpen) {
 }
 addEventListener('keydown', e => { if (e.code === 'KeyM') toggleMenu(); });
 
-window.CL = { traffic, town, goTown, goLab, TOWNM, startReplay, stopReplay, RP, REC, get lastCrash() { return lastCrash; }, renderer, scene, set belt(v) { belt = v; }, get belt() { return belt; }, toggleMenu, get testMode() { return testMode; }, set testMode(v) { testMode = v; }, crashTest, switchType, get player() { return player; }, setSlow(v) { timeScale = v; hud.slow.style.display = v < 1 ? 'block' : 'none'; hud.slow.textContent = `RALENTI ×${v}`; }, cars, free, camera, THREE, get camMode() { return camMode; }, set camMode(v) { camMode = v; hud.cam.textContent = CAM_NAMES[v]; } }; // outil de test
+window.CL = { net, remotes, aiProxies, hostNet, joinNet, traffic, town, goTown, goLab, TOWNM, startReplay, stopReplay, RP, REC, get lastCrash() { return lastCrash; }, renderer, scene, set belt(v) { belt = v; }, get belt() { return belt; }, toggleMenu, get testMode() { return testMode; }, set testMode(v) { testMode = v; }, crashTest, switchType, get player() { return player; }, setSlow(v) { timeScale = v; hud.slow.style.display = v < 1 ? 'block' : 'none'; hud.slow.textContent = `RALENTI ×${v}`; }, cars, free, camera, THREE, get camMode() { return camMode; }, set camMode(v) { camMode = v; hud.cam.textContent = CAM_NAMES[v]; } }; // outil de test
 goTown(); // on démarre en ville
+const roomQ = new URLSearchParams(location.search).get('room'); if (roomQ) setTimeout(() => joinNet(roomQ), 800);
 document.getElementById('load').remove();
 requestAnimationFrame(frame);
