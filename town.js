@@ -269,7 +269,7 @@ export function buildTown(c) {
     const bx0 = xs[i] + hr, bx1 = xs[i + 1] - hr, bz0 = zs[j] + hr, bz1 = zs[j + 1] - hr, bw = bx1 - bx0, bl = bz1 - bz0, mx = (bx0 + bx1) / 2, mz = (bz0 + bz1) / 2;
     // trottoir surélevé (14 cm, collision 9 cm pour pouvoir monter dessus)
     { const g = new THREE.BoxGeometry(bw, 0.14, bl); const a = g.attributes.uv; for (let k = 0; k < a.count; k++) a.setXY(k, a.getX(k) * bw / 3, a.getY(k) * bl / 3); ctx.addStatic(g.translate(mx, 0.07, mz), M.walk, false); }
-    const b = ctx.world.createRigidBody(ctx.R.RigidBodyDesc.fixed().setTranslation(mx, 0.045, mz)); ctx.world.createCollider(ctx.R.ColliderDesc.cuboid(bw / 2, 0.045, bl / 2).setFriction(0.9), b);
+    const b = ctx.world.createRigidBody(ctx.R.RigidBodyDesc.fixed().setTranslation(mx, 0.059, mz)); ctx.world.createCollider(ctx.R.ColliderDesc.roundCuboid(bw / 2 - 0.06, 0.001, bl / 2 - 0.06, 0.06).setFriction(0.9), b);
     const iw = bw - side * 2, il = bl - side * 2;
     const di = Math.abs(i + 0.5 - cx - 0.5), dj = Math.abs(j + 0.5 - cz - 0.5);
     let kind = 'house';

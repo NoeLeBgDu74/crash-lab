@@ -497,8 +497,8 @@ class Car {
     });
     // volumes des pneus : ils accrochent bordures et trottoirs (les roues du contrôleur sont des rayons invisibles)
     this.tireCols = this.wheelDefs.map(w => {
-      const r = s.wheelR, hy = r * 0.62;
-      return world.createCollider(R.ColliderDesc.cuboid(0.11, hy, r * 0.85).setTranslation(w.x * 0.98, -bodyY + 0.1 + hy, w.z).setMass(0).setFriction(0.7).setRestitution(0.05).setCollisionGroups(CAR_GROUP), this.body);
+      const r = s.wheelR, hy = r * 0.55;
+      return world.createCollider(R.ColliderDesc.cuboid(0.11, hy, r * 0.85).setTranslation(w.x * 0.98, -bodyY + 0.16 + hy, w.z).setMass(0).setFriction(0.7).setRestitution(0.05).setCollisionGroups(CAR_GROUP), this.body);
     });
     this.steer = 0; this.thr = 0; this.brk = 0; this.speed = 0; this.reverse = false; this.damage = 0;
     this.input = { throttle: 0, brake: 0, steer: 0, handbrake: !player };
@@ -1182,6 +1182,7 @@ class Car {
     const dvt = Math.sqrt(Math.max(0, mag * mag - dvn * dvn)); // part rasante
     // une paroi verticale (mur, glissière) ne fait pas décoller une voiture de 1,4 t : on borne la vitesse verticale gagnée
     if (pts.length && Math.abs(nIn.y) < 0.5 && v.y > 1.6) { b.setLinvel({ x: v.x, y: 1.6, z: v.z }, true); this.lastV.y = 1.6; }
+    if (!pts.length && Math.abs(dvy) > Math.hypot(dvx, dvz) && mag < 4.5) return; // secousse de suspension (bordure, dos-d'âne) : pas un choc
     if (!pts.length) { // choc pris par les pneus seuls (bordure, trottoir) : roue et suspension, pas la caisse
       if (Math.abs(dvy) < Math.hypot(dvx, dvz) && v.y > 2.2) { b.setLinvel({ x: v.x, y: 2.2, z: v.z }, true); this.lastV.y = 2.2; } // le pneu n'escalade pas un muret
       const hw = _v.copy(dvW).applyQuaternion(inv).normalize().multiplyScalar(-1);

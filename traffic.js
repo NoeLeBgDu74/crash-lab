@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { TOWN, nodePos, rightOf, lightState, worksState, WORKS } from './town.js';
 
 const HR = TOWN.road / 2, LANE = 1.75, STOPD = HR + 2.6;
-const _v = new THREE.Vector3(), _q = new THREE.Quaternion();
+const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _f2 = new THREE.Vector3(), _r2 = new THREE.Vector3();
 const pick = a => a[Math.floor(Math.random() * a.length)];
 
 // personnalités : vitesse, temps intervéhiculaire, réaction, patience, agressivité, propension à griller l'orange
@@ -71,7 +71,7 @@ class Brain {
     this.hazard = false; this.blink = 0; this.flashT = 0; this.phoneT = 0; this.redRunCd = 0;
     this.speedF = this.p.speedF * (0.93 + Math.random() * 0.14);
   }
-  say(lines, force = false) { if (!force && this.sayCd > 0) return; this.sayCd = 4; this.sys.say(this.car, `${this.name} (${this.p.mood}) : ${typeof lines === 'string' ? lines : pick(lines)}`); }
+  say(lines, force = false) { if (!force && this.sayCd > 0) return; this.sayCd = 9; this.sys.say(this.car, `${this.name} (${this.p.mood}) : ${typeof lines === 'string' ? lines : pick(lines)}`); }
   honk(long = false) { if (this.honkCd > 0) return; this.honkCd = long ? 2.5 : 1.2; this.sys.horn(this.car.curPos, long); }
   gesture(t = 2) { this.car.gesture = t; }
 
@@ -125,23 +125,37 @@ class Brain {
   }
 
   // ---------- perception ----------
+  // perception : on regarde les 4 coins de chaque voiture (une voiture de travers ou une épave qui déborde dans la voie est vue)
   scanAhead(me, fw, rt) {
     let gap = 1e9, vAhead = 0, who = null;
+    const myHalfL = 2.2 * me.k[2], lane = 1.15 + Math.abs(this.offset) * 0; // demi-largeur du couloir balayé
     for (const c of this.sys.cars) {
       if (c === me) continue;
-      _v.copy(c.curPos).sub(me.curPos); const lz = _v.dot(fw), lx = _v.dot(rt);
-      if (lz < 0 || lz > 50) continue;
-      const half = 1.05 + Math.abs(lz) * 0.02;
-      if (Math.abs(lx - this.offset * 0) > half + 0.9) continue;
-      const g = lz - 2.3 * (me.k[2] + c.k[2]) / 1.0 * 0.5 - 0.3;
-      if (g < gap) { gap = g; const lv = c.body.linvel(); vAhead = lv.x * fw.x + lv.z * fw.z; who = c; }
+      _v.copy(c.curPos).sub(me.curPos); if (_v.lengthSq() > 3600) continue;
+      const cf = _f2.set(0, 0, 1).applyQuaternion(c.curQuat), cr = _r2.set(-cf.z, 0, cf.x).normalize(); cf.y = 0;
+      const hl = 2.2 * c.k[2], hw = 0.9 * c.k[0];
+      let best = 1e9;
+      for (const [a, bb] of [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1], [1, 0], [-1, 0]]) {
+        const px = _v.x + cf.x * hl * a + cr.x * hw * bb, pz = _v.z + cf.z * hl * a + cr.z * hw * bb;
+        const lz = px * fw.x + pz * fw.z, lx = px * rt.x + pz * rt.z;
+        if (lz < -0.5 || lz > 55) continue;
+        if (Math.abs(lx - this.offset) > lane + 0.9 * me.k[0] + Math.max(0, lz) * 0.015) continue;
+        best = Math.min(best, lz - myHalfL);
+      }
+      if (best < gap) { gap = best; const lv = c.body.linvel(); vAhead = lv.x * fw.x + lv.z * fw.z; who = c; }
+    }
+    // piétons sur la chaussée devant
+    for (const p of this.sys.pedsNear?.(me.curPos, 40) || []) {
+      _v.copy(p.pos).sub(me.curPos); const lz = _v.dot(fw), lx = _v.dot(rt);
+      if (lz < 0 || lz > 40 || Math.abs(lx - this.offset) > 2.2) continue;
+      const g = lz - myHalfL - 1.5; if (g < gap) { gap = g; vAhead = 0; who = p; }
     }
     return { gap, vAhead, who };
   }
 
   update(dt, t) {
     const car = this.car, P = this.sys.player();
-    this.age = (this.age || 0) + dt; this.honkCd -= dt; this.sayCd -= dt; this.modeT += dt; this.flashT -= dt; this.redRunCd -= dt;
+    this.age = (this.age || 0) + dt; this.honkCd -= dt; this.sayCd -= dt; this.nearCd = (this.nearCd || 0) - dt; this.wrongCd = (this.wrongCd || 0) - dt; this.modeT += dt; this.flashT -= dt; this.redRunCd -= dt;
     this.anger = Math.max(0, this.anger - dt * 0.02); this.stress = Math.max(0, this.stress - dt * 0.05);
     const inp = car.input, v = car.speed;
     _q.copy(car.curQuat); const fw = new THREE.Vector3(0, 0, 1).applyQuaternion(_q); fw.y = 0; fw.normalize(); const rt = rightOf(fw);
@@ -154,13 +168,15 @@ class Brain {
     if (dP < 60 && this.mode === 'drive') {
       const lz = toP.dot(fw), lx = toP.dot(rt), pv = P.body.linvel(), pf = pv.x * fw.x + pv.z * fw.z;
       // contresens : le joueur arrive en face dans ma voie
-      if (lz > 0 && lz < 45 && Math.abs(lx) < 2.2 && pf < -6) {
+      const closing = Math.max(0.1, v - pf), ttc = lz / closing;
+      if (lz > 0 && lz < 45 && Math.abs(lx) < 1.3 && pf < -6 && ttc < 3.5 && this.wrongCd <= 0) { this.wrongCd = 12;
         this.flashT = 0.6; this.honk(true); this.offset = 1.6; this.offsetT = 3; this.stress += dt * 0.5;
         if (this.sayCd <= 0) this.say(LINES.wrongWay);
       }
       // frôlement à grande vitesse
       const rel = Math.hypot(pv.x - fw.x * v, pv.z - fw.z * v);
-      if (dP < 3.2 && rel > 12 && this.honkCd <= 0) { this.honk(this.p.aggr > 0.5); this.anger += 0.25 * (0.5 + this.p.aggr); this.say(LINES.nearMiss); if (this.p.aggr > 0.6) this.gesture(); }
+      const gapSide = dP - (0.9 * car.k[0] + 0.9 * P.k[0]); // distance entre carrosseries (approx. côte à côte)
+      if (gapSide < 0.45 && rel > 13 && this.nearCd <= 0 && this.honkCd <= 0) { this.nearCd = 25; this.honk(this.p.aggr > 0.5); this.anger += 0.25 * (0.5 + this.p.aggr); this.say(LINES.nearMiss); if (this.p.aggr > 0.6) this.gesture(); }
     }
 
     // --- modes particuliers ---
@@ -168,7 +184,8 @@ class Brain {
       inp.throttle = 0; inp.brake = 1; inp.handbrake = true; inp.steer = 0; this.hazard = true;
       if (this.modeT > 3 && dP > 45 && P.speed > 3 && !this.fled) { this.fled = true; this.say(LINES.flee, true); this.honk(true); if (this.p.aggr > 0.55 || this.anger > 0.7) { this.mode = 'chase'; this.modeT = 0; this.say(LINES.chase, true); this.hazard = false; } }
       if (this.modeT > 7 && dP < 18 && !this.constat) { this.constat = true; this.say(LINES.constat, true); }
-      if (this.modeT > (this.p.mood === 'âgé' || this.p.mood === 'prudent' ? 28 : 16)) { this.mode = 'drive'; this.hazard = false; this.modeT = 0; }
+      const inX = this.cur && Math.min(...[this.cur.i, this.cur.i2].flatMap(i => [this.cur.j, this.cur.j2].map(j => nodePos(i, j).distanceTo(car.curPos)))) < 12;
+      if (this.modeT > (inX ? 7 : this.p.mood === 'âgé' || this.p.mood === 'prudent' ? 22 : 14)) { if (inX) this.say('Bon, je dégage le carrefour…'); this.mode = 'drive'; this.hazard = false; this.modeT = 0; }
       this.lights(t); return;
     }
     if (this.mode === 'shock') { inp.throttle = 0; inp.brake = 1; inp.handbrake = true; this.hazard = true; if (this.modeT > 40) { this.mode = 'drive'; this.hazard = false; } this.lights(t); return; }
@@ -193,7 +210,7 @@ class Brain {
     // reprise si on s'est trop écarté de la route (après un choc)
     if (this.pts[this.idx].distanceTo(car.curPos) > 14) { this.sys.reroute(this); return; }
     // point visé (anticipation proportionnelle à la vitesse)
-    const look = this.inCurve ? 3 + Math.abs(v) * 0.2 : 5 + Math.abs(v) * 0.45;
+    const look = this.inCurve ? 2.4 + Math.abs(v) * 0.15 : 5 + Math.abs(v) * 0.45;
     let k = this.idx, acc = 0, tgt = this.pts[k];
     while (k < this.pts.length - 1 && acc < look) { acc += this.pts[k].distanceTo(this.pts[k + 1]); k++; tgt = this.pts[k]; }
     if (this.offsetT > 0) { this.offsetT -= dt; } else this.offset *= 0.97;
@@ -210,13 +227,14 @@ class Brain {
     for (let q = this.idx; q < this.pts.length - 2 && dist < 60; q++) {
       const a = this.pts[q + 1].clone().sub(this.pts[q]), la = a.length(); a.normalize(); const b = this.pts[q + 2].clone().sub(this.pts[q + 1]).normalize();
       const curv = 1 - a.dot(b);
-      if (curv > 0.015) { const vc = 5.5 + (this.p.aggr - 0.3) * 2; vt = Math.min(vt, Math.sqrt(vc * vc + 2 * 2.8 * Math.max(0, dist - 2))); if (dist < 8) inCurve = true; }
+      if (curv > 0.015) { const vc = 4.6 + this.p.aggr * 1.4; vt = Math.min(vt, Math.sqrt(vc * vc + 2 * 2.8 * Math.max(0, dist - 2))); if (dist < 8) inCurve = true; }
       dist += la;
     }
     this.inCurve = inCurve;
     // chantier : on roule au pas
     if (Math.abs(car.curPos.x - WORKS.x) < 6 && car.curPos.z > WORKS.zs - 15 && car.curPos.z < WORKS.ze + 15) vt = Math.min(vt, 8.3);
     // feux / priorités : distance à la prochaine ligne d'arrêt
+    this.redAhead = false;
     for (const s of this.stops) {
       if (s.idx < this.idx - 1) continue;
       let d = 0; for (let q = this.idx; q < s.idx && q < this.pts.length - 1; q++) d += this.pts[q].distanceTo(this.pts[q + 1]);
@@ -232,15 +250,17 @@ class Brain {
         if (d < 8) for (const c of this.sys.cars) { if (c === car) continue; const dn = c.curPos.distanceTo(s.node.pos); if (dn < 14 && c.speed > 1.5 && c.curPos.distanceTo(car.curPos) > 5) { mustStop = true; break; } }
       }
       if (!mustStop && (s.kind === 'light' || s.kind === 'yield') && d < 10 + v * v / 6 && s.node) mustStop = this.conflict(s);
-      if (mustStop) { vt = Math.min(vt, Math.max(0, Math.sqrt(Math.max(0, 2 * 3.5 * (d - 1.2))))); break; }
+      if (mustStop) { this.redAhead = s.kind === 'light' || s.kind === 'works'; vt = Math.min(vt, Math.max(0, Math.sqrt(Math.max(0, 2 * 3.5 * (d - 1.2))))); break; }
       if (s.kind === 'light' || s.kind === 'works') break;
     }
     // véhicule devant (y compris le joueur, une épave, une voiture en face dans la voie du chantier)
     const A = this.scanAhead(car, fw, rt), want = 2.5 + Math.max(0, v) * this.p.headway * (1 - this.anger * 0.3);
     if (A.gap < want + 25) vt = Math.min(vt, Math.max(0, A.vAhead + (A.gap - 2.5) / Math.max(0.6, this.p.headway)));
+    { const dec = 3.2 + this.p.aggr * 1.3, va = Math.max(0, A.vAhead); // freinage « humain » confortable (2,9 à 4,5 m/s²)
+      if (A.gap < 80) vt = Math.min(vt, Math.sqrt(va * va + 2 * dec * Math.max(0, A.gap - 2 - va * 0.4))); }
     if (A.gap < 2.2) vt = 0;
     // le joueur grille le rouge devant moi : coup de frein + klaxon
-    if (A.who === P && A.gap < 18 && P.speed > 6 && Math.abs(P.body.linvel().x * fw.x + P.body.linvel().z * fw.z) < 3 && this.redRunCd < 0) { this.redRunCd = 8; this.honk(true); this.say(LINES.redRun); this.anger += 0.3; }
+    if (!this.redAhead && A.who === P && A.gap < 18 && P.speed > 6 && Math.abs(P.body.linvel().x * fw.x + P.body.linvel().z * fw.z) < 3 && this.redRunCd < 0) { this.redRunCd = 8; this.honk(true); this.say(LINES.redRun); this.anger += 0.3; }
     // bloqué derrière quelqu'un d'arrêté sans raison (pas de feu rouge proche)
     const atLight = this.stops.length && this.stops[0].idx - this.idx < 3;
     if (A.gap < 10 && Math.abs(A.vAhead) < 0.5 && v < 0.5 && !atLight) {
@@ -252,10 +272,14 @@ class Brain {
     } else this.blockedT = Math.max(0, this.blockedT - dt * 2);
     // distrait : épisodes « téléphone » (réaction très lente)
     let react = this.p.react;
-    if (this.p.mood === 'distrait') { this.phoneT -= dt; if (this.phoneT < -25 + Math.random() * 10) { this.phoneT = 6; this.say(LINES.phone); } if (this.phoneT > 0) react = 2.6; }
+    if (this.p.mood === 'distrait') { this.phoneT -= dt; if (this.phoneT < -55 + Math.random() * 20) { this.phoneT = 4; this.say(LINES.phone); } if (this.phoneT > 0) react = 2.6; }
     // temps de réaction humain avant de freiner
     let thr = THREE.MathUtils.clamp((vt - v) * 0.4, 0, 1), brk = THREE.MathUtils.clamp((v - vt) * 0.35, 0, 1);
-    if (brk > 0.25 && !this.braking) { this.reactT += dt; if (this.reactT < react) { brk = 0; thr = 0; } else this.braking = true; }
+    const surprise = A.gap < want + 25 && A.vAhead < v - 2 && A.gap > v * 2; // imprévu lointain : un temps de réaction ; trop près, on lève les yeux et on freine
+    const panic = A.gap < Math.max(4, v * 0.9) && v > 2; // obstacle tout proche : tout humain pile
+    if (panic) { brk = 1; thr = 0; this.braking = true; }
+    else if (brk > 0.25 && !this.braking && surprise) { this.reactT += dt; if (this.reactT < react) { brk = 0; thr = 0; } else this.braking = true; }
+    else if (brk > 0.25) this.braking = true;
     if (brk < 0.05) { this.braking = false; this.reactT = 0; }
     if (vt < 0.3 && v < 1) { brk = 1; inp.handbrake = true; } else inp.handbrake = false;
     if (this.brakeCheck > 0) { this.brakeCheck -= dt; thr = 0; brk = 1; }
@@ -275,7 +299,10 @@ class Brain {
       const cf = new THREE.Vector3(0, 0, 1).applyQuaternion(c.curQuat); cf.y = 0; cf.normalize();
       const along = cf.dot(dir), sp = Math.abs(c.speed);
       // 1. carrefour occupé par quelqu'un qui le traverse en travers (ou une épave)
-      if (Math.abs(rx) < box && Math.abs(rz) < box && Math.abs(along) < 0.75) return true;
+      const inBox = (x, z) => Math.abs(x) < HR + 1.2 && Math.abs(z) < HR + 1.2, crx = -cf.z, crz = cf.x;
+      const corners = [[2.3, 0.9], [2.3, -0.9], [-2.3, 0.9], [-2.3, -0.9]].some(([a, b]) => inBox(rx + cf.x * a + crx * b, rz + cf.z * a + crz * b));
+      if ((inBox(rx, rz) || corners) && (Math.abs(along) < 0.75 || sp < 0.5)) return true; // quelqu'un (ou une épave) encombre le carrefour
+      if (Math.abs(rx) < box && Math.abs(rz) < box && Math.abs(along) < 0.75 && sp > 0.5) return true;
       const rel = new THREE.Vector3(rx, 0, rz);
       // 2. priorité à droite (carrefour sans feux) : quelqu'un arrive par ma droite
       if (s.kind === 'yield') { const r = rel.dot(rtd), f = rel.dot(dir); if (r > HR - 1 && r < 32 && Math.abs(f) < 5 && cf.dot(rtd) < -0.7 && sp > 1) return true; }
