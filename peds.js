@@ -13,6 +13,7 @@ const PERS = [
   { mood: 'curieux', speed: 1.2, react: 0.45, fear: 0.2, curious: 0.95, temper: 0.2, jay: 0.1, w: 1.5 },
   { mood: 'peureux', speed: 1.3, react: 0.25, fear: 0.95, curious: 0.1, temper: 0.05, jay: 0, w: 1.5 },
   { mood: 'râleur', speed: 1.35, react: 0.4, fear: 0.3, curious: 0.5, temper: 0.95, jay: 0.3, w: 1.5 },
+  { mood: 'joggeur', speed: 3.0, react: 0.3, fear: 0.3, curious: 0.1, temper: 0.3, jay: 0.4, w: 0.8 },
   { mood: 'âgé', speed: 0.85, react: 0.8, fear: 0.6, curious: 0.5, temper: 0.4, jay: 0, w: 1.2 },
   { mood: 'écouteurs', speed: 1.35, react: 0.7, fear: 0.4, curious: 0.2, temper: 0.2, jay: 0.2, w: 1.2, deaf: true },
 ];
@@ -40,6 +41,7 @@ export class Peds {
     Object.assign(this, o); this.list = []; this.rags = []; this.t = 0;
     const mat = () => new THREE.MeshStandardMaterial({ roughness: 0.85 });
     const parts = {
+      hairL: [new THREE.BoxGeometry(0.2, 0.3, 0.07), 1], skirt: [new THREE.CylinderGeometry(0.17, 0.28, 0.42, 12), 1], cap: [new THREE.CylinderGeometry(0.118, 0.118, 0.06, 12), 1],
       head: [new THREE.SphereGeometry(0.105, 12, 10).scale(0.9, 1.1, 1), 1], hair: [new THREE.SphereGeometry(0.112, 12, 8, 0, Math.PI * 2, 0, 1.25), 1],
       torso: [new THREE.CapsuleGeometry(0.16, 0.3, 4, 10).scale(1.15, 1, 0.72), 1], hips: [new THREE.BoxGeometry(0.34, 0.18, 0.22), 1],
       thigh: [new THREE.CapsuleGeometry(0.075, 0.3, 4, 8), 2], shin: [new THREE.CapsuleGeometry(0.06, 0.32, 4, 8), 2],
@@ -54,9 +56,10 @@ export class Peds {
     // squelette modèle (calcul des matrices de chaque membre)
     const o3 = () => new THREE.Object3D();
     const S = this.S = { root: o3(), pelvis: o3(), torso: o3(), head: o3(), sL: o3(), sR: o3(), eL: o3(), eR: o3(), hL: o3(), hR: o3(), kL: o3(), kR: o3(),
-      mTorso: o3(), mHead: o3(), mHair: o3(), mHips: o3(), mUL: o3(), mUR: o3(), mFL: o3(), mFR: o3(), mThL: o3(), mThR: o3(), mShL: o3(), mShR: o3() };
+      mTorso: o3(), mHead: o3(), mHair: o3(), mHips: o3(), mUL: o3(), mUR: o3(), mFL: o3(), mFR: o3(), mThL: o3(), mThR: o3(), mShL: o3(), mShR: o3(), mHairL: o3(), mSkirt: o3(), mCap: o3() };
     S.root.add(S.pelvis); S.pelvis.position.y = 0.95; S.pelvis.add(S.torso, S.hL, S.hR, S.mHips);
     S.torso.position.y = 0.06; S.torso.add(S.mTorso, S.head, S.sL, S.sR); S.mTorso.position.y = 0.27;
+    S.head.add(S.mHairL, S.mCap); S.mHairL.position.set(0, 0.06, -0.085); S.mCap.position.set(0, 0.2, 0.01); S.pelvis.add(S.mSkirt); S.mSkirt.position.y = -0.17;
     S.head.position.y = 0.56; S.head.add(S.mHead, S.mHair); S.mHead.position.y = 0.11; S.mHair.position.set(0, 0.14, -0.01);
     for (const [s, e, mu, mf, x] of [[S.sL, S.eL, S.mUL, S.mFL, 0.22], [S.sR, S.eR, S.mUR, S.mFR, -0.22]]) { s.position.set(x, 0.48, 0); s.add(mu, e); mu.position.y = -0.15; e.position.y = -0.3; e.add(mf); mf.position.y = -0.13; }
     for (const [h, k, mt, ms, x] of [[S.hL, S.kL, S.mThL, S.mShL, 0.1], [S.hR, S.kR, S.mThR, S.mShR, -0.1]]) { h.position.set(x, -0.02, 0); h.add(mt, k); mt.position.y = -0.22; k.position.y = -0.45; k.add(ms); ms.position.y = -0.22; }
@@ -86,14 +89,27 @@ export class Peds {
       const ped = { idx, alive: true, per, pos, yaw: 0, speed: per.speed * (0.9 + Math.random() * 0.2), phase: Math.random() * 6, state: 'walk', stT: 0, from: { i, j, sx, sz }, to: nxt, look: null, sayCd: 0, react: -1, scale: 0.92 + Math.random() * 0.16,
         anchor: { mesh: { position: new THREE.Vector3(), parent: true } } };
       ped.to.prev = ped.from;
-      this.list[idx] = ped; this.colorize(ped); return ped;
+      this.list[idx] = ped; this.colorize(ped);
+      if (Math.random() < 0.32 && per.mood !== 'joggeur') this.companion(ped);
+      return ped;
     }
+  }
+  companion(lead) {
+    const free = this.list.findIndex(p => !p.alive); const idx = free >= 0 ? free : this.list.length; if (idx >= N) return;
+    const child = Math.random() < 0.4, per = child ? { ...PERS[0], mood: 'enfant', fear: 0.9, curious: 0.7 } : pick(PERS.filter(q => q.mood !== 'joggeur'));
+    const p = { idx, alive: true, per, pos: lead.pos.clone().add(new THREE.Vector3(0.7, 0, 0)), yaw: 0, speed: lead.speed, phase: Math.random() * 6, state: 'walk', stT: 0, from: { ...lead.from }, to: { ...lead.to }, look: null, sayCd: 0, react: -1,
+      scale: child ? 0.6 + Math.random() * 0.1 : 0.92 + Math.random() * 0.16, child, leader: lead, anchor: { mesh: { position: new THREE.Vector3(), parent: true } } };
+    this.list[idx] = p; this.colorize(p); lead.mate = p;
   }
   colorize(p) {
     const c = new THREE.Color(), set = (k, i, col) => this.im[k].setColorAt(i, c.set(col));
-    const skin = pick(SKIN), shirt = pick(SHIRT), pants = pick(PANTS), hair = p.per.mood === 'âgé' ? 0xb8b8b8 : pick(HAIR);
-    set('head', p.idx, skin); set('hair', p.idx, hair); set('torso', p.idx, shirt); set('hips', p.idx, pants);
-    for (const s of [0, 1]) { set('thigh', p.idx * 2 + s, pants); set('shin', p.idx * 2 + s, pants); set('uarm', p.idx * 2 + s, shirt); set('farm', p.idx * 2 + s, skin); }
+    const skin = pick(SKIN), jog = p.per.mood === 'joggeur', shirt = jog ? pick([0xff5a1f, 0x1fd0ff, 0xc6ff3a, 0xff2d7a]) : pick(SHIRT), pants = jog ? 0x222222 : pick(PANTS), hair = p.per.mood === 'âgé' ? 0xb8b8b8 : pick(HAIR);
+    // tenue : cheveux longs, jupe, casquette
+    p.style = { long: Math.random() < 0.4, skirt: !jog && !p.crew && Math.random() < 0.22, cap: !p.crew && Math.random() < (jog ? 0.5 : 0.15) };
+    const skirtCol = pick([0x2b2b44, 0x7a1f3a, 0x3a5a7a, 0x1b1b1b, 0x8a6a3a]);
+    set('head', p.idx, skin); set('hair', p.idx, hair); set('hairL', p.idx, hair); set('torso', p.idx, shirt); set('hips', p.idx, p.style.skirt ? skirtCol : pants);
+    set('skirt', p.idx, skirtCol); set('cap', p.idx, pick([0x1b1b1b, 0xb0352e, 0x2b4c7e, 0xe8e8e8]));
+    for (const s of [0, 1]) { set('thigh', p.idx * 2 + s, p.style.skirt ? skin : pants); set('shin', p.idx * 2 + s, p.style.skirt || jog ? skin : pants); set('uarm', p.idx * 2 + s, jog ? skin : shirt); set('farm', p.idx * 2 + s, skin); }
     for (const m of Object.values(this.im)) m.instanceColor.needsUpdate = true;
     p.colors = { skin, shirt, pants };
   }
@@ -224,6 +240,20 @@ export class Peds {
   carOnRoad(c) { const fx = (c.curPos.x - TOWN.x0) / TOWN.S, fz = (c.curPos.z - TOWN.z0) / TOWN.S; return Math.abs(fx - Math.round(fx)) * TOWN.S < HR + 0.6 || Math.abs(fz - Math.round(fz)) * TOWN.S < HR + 0.6 || c.curPos.z > TOWN.z0 + (TOWN.NZ - 1) * TOWN.S + 30 || c.curPos.z < TOWN.z0 - 30; }
   move(p, dt) {
     let sp = 0, dir = null;
+    const L0 = p.leader;
+    if (L0 && (!L0.alive)) { p.leader = null; } // l'autre est parti : il continue seul sur le même trajet
+    else if (L0 && L0.state === 'down' && p.state !== 'watch') { p.state = 'watch'; p.stT = 0; p.target = L0.rag ? new THREE.Vector3().copy(L0.rag.segs[0].body.translation()) : L0.pos.clone(); p.helpMode = true; p.stDur = 60; this.say(p, p.child ? ['Papa !! Papaaa !', 'Maman !!'] : ['Chéri !!', 'Oh non !! Réponds-moi !', 'Au secours !!'], true); }
+    else if (L0 && ['walk', 'cross', 'wait', 'idle', 'follow'].includes(p.state) && ['walk', 'cross', 'wait', 'idle', 'hurt'].includes(L0.state)) {
+      const lf = new THREE.Vector3(Math.sin(L0.yaw), 0, Math.cos(L0.yaw)), side = new THREE.Vector3(-lf.z, 0, lf.x);
+      const tgt = L0.state === 'idle' && L0.chatting ? L0.pos.clone().addScaledVector(lf, 0.9) : L0.pos.clone().addScaledVector(side, p.child ? 0.45 : 0.65).addScaledVector(lf, -0.1);
+      dir = _v2.copy(tgt).sub(p.pos); dir.y = 0; const dist = dir.length(); dir.normalize();
+      sp = dist > 0.25 ? Math.min(3.5, (L0.curSpeed || 0) + dist * 1.2) : 0; p.state = 'follow';
+      if (L0.chatting) { p.look = L0.pos.clone(); p.lookT = 0.5; p.talking = 'calm'; } else p.talking = null;
+      if (sp === 0) { p.yaw += (L0.yaw - p.yaw) * Math.min(1, dt * 3); }
+      p.from = L0.from; p.to = L0.to;
+    } else if (p.state === 'follow') p.state = 'walk';
+    // de temps en temps, un couple s'arrête pour discuter
+    if (p.mate && p.mate.alive && p.state === 'walk' && Math.random() < dt / 45) { p.state = 'idle'; p.stT = 0; p.chatting = true; p.talking = 'calm'; p.idleT = 6 + Math.random() * 6; p.after = () => { p.chatting = false; p.talking = null; p.state = 'walk'; }; }
     if (p.driverOf && (p.state === 'walk' || p.state === 'cross' || p.state === 'wait')) p.backFn(); // après une esquive : retourne à sa voiture
     if (p.state === 'walk' || p.state === 'cross') {
       const tgt = this.corner(p.to.i, p.to.j, p.to.sx, p.to.sz);
@@ -336,7 +366,7 @@ export class Peds {
     S.eL.rotation.set(run ? -1.3 : -0.25, 0, 0); S.eR.rotation.set(run ? -1.3 : -0.25, 0, 0);
     if (p.state === 'watch' && p.per.curious > 0.6 && !p.helpMode) { S.sR.rotation.set(-1.35, 0, -0.2); S.eR.rotation.set(-0.7, 0, 0); } // filme avec son téléphone
     if (p.state === 'angry') { S.sR.rotation.set(-2.8 + Math.sin(this.t * 18) * 0.25, 0, -0.3); S.eR.rotation.set(-0.5, 0, 0); }
-    if (p.state === 'idle' && p.talking) { const a = p.talking === 'angry' ? 1 : 0.4; S.sR.rotation.set(-0.9 - Math.abs(Math.sin(this.t * 6 + p.idx)) * a, 0, -0.25); S.eR.rotation.set(-0.9, 0, 0); S.sL.rotation.set(-0.5 - Math.abs(Math.sin(this.t * 5)) * a * 0.8, 0, 0.25); S.eL.rotation.set(-0.8, 0, 0); }
+    if ((p.state === 'idle' || p.state === 'follow') && p.talking) { const a = p.talking === 'angry' ? 1 : 0.4; S.sR.rotation.set(-0.9 - Math.abs(Math.sin(this.t * 6 + p.idx)) * a, 0, -0.25); S.eR.rotation.set(-0.9, 0, 0); S.sL.rotation.set(-0.5 - Math.abs(Math.sin(this.t * 5)) * a * 0.8, 0, 0.25); S.eL.rotation.set(-0.8, 0, 0); }
     if (p.state === 'idle' && p.kneel) { S.pelvis.position.y = 0.52; S.hR.rotation.set(0.1, 0, 0); S.kR.rotation.set(1.5, 0, 0); S.hL.rotation.set(-1.45, 0, 0); S.kL.rotation.set(1.45, 0, 0); S.torso.rotation.set(0.45, 0, 0); S.sL.rotation.set(-1.0, 0, 0.1); S.sR.rotation.set(-1.0 + Math.sin(this.t * 3) * 0.15, 0, -0.1); S.eL.rotation.set(-0.3, 0, 0); S.eR.rotation.set(-0.3, 0, 0); }
     if (p.state === 'idle' && p.inspecting) { S.torso.rotation.set(0.55, 0, 0); S.head.rotation.x = 0.4; } // penché sur la carrosserie
     if (p.state === 'wait' && p.per.mood === 'écouteurs') { S.sL.rotation.set(-0.9, 0, 0.1); S.eL.rotation.set(-1.6, 0, 0); } // regarde son téléphone
@@ -347,6 +377,7 @@ export class Peds {
     const put = (k, i, o) => this.im[k].setMatrixAt(i, o.matrixWorld);
     put('torso', p.idx, S.mTorso); put('head', p.idx, S.mHead); put('hair', p.idx, S.mHair); put('hips', p.idx, S.pelvis);
     put('uarm', p.idx * 2, S.mUL); put('uarm', p.idx * 2 + 1, S.mUR); put('farm', p.idx * 2, S.mFL); put('farm', p.idx * 2 + 1, S.mFR);
+    const Z = _m.makeScale(0, 0, 0); this.im.hairL.setMatrixAt(p.idx, p.style?.long ? S.mHairL.matrixWorld : Z); this.im.skirt.setMatrixAt(p.idx, p.style?.skirt ? S.mSkirt.matrixWorld : Z); this.im.cap.setMatrixAt(p.idx, p.style?.cap ? S.mCap.matrixWorld : Z);
     put('thigh', p.idx * 2, S.mThL); put('thigh', p.idx * 2 + 1, S.mThR); put('shin', p.idx * 2, S.mShL); put('shin', p.idx * 2 + 1, S.mShR);
     p.anchor.mesh.position.set(p.pos.x, p.pos.y + 1.2, p.pos.z);
   }
