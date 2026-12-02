@@ -117,6 +117,20 @@ export async function loadCarModel(url, length) {
     W[c] = { pos: wc, r: Math.max(ws.y, ws.z) / 2, width: ws.x, geos: w.geos, calipers: w.calipers };
   }
   const fb = new THREE.Box3(); Object.values(groups).forEach(gr => gr.geos.forEach(g => { g.computeBoundingBox(); fb.union(g.boundingBox); }));
+  // voiture entière surélevée (objet parasite au sol dans le fichier) : on la repose, pneus au sol
+  const wl = Object.values(W);
+  if (wl.length) {
+    const lift = Math.min(...wl.map(w => w.pos.y - w.r));
+    if (lift > 0.05) {
+      for (const w of wl) w.pos.y -= lift;
+      for (const [k, gr] of Object.entries(groups)) {
+        gr.geos.forEach(g => g.translate(0, -lift, 0));
+        gr.geos = gr.geos.filter(g => { g.computeBoundingBox(); return g.boundingBox.max.y > 0.05; }); // l'objet parasite passe sous le sol
+        if (!gr.geos.length) delete groups[k];
+      }
+      fb.makeEmpty(); Object.values(groups).forEach(gr => gr.geos.forEach(g => { g.computeBoundingBox(); fb.union(g.boundingBox); }));
+    }
+  }
   const dims = fb.getSize(new THREE.Vector3());
   const wf = W.fl || W.fr, wr = W.rl || W.rr, wr0 = (wf?.r || 0.33);
   // zone des portières

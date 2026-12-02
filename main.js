@@ -291,6 +291,7 @@ const TYPES = {
   // vraies voitures (modèles 3D « Low poly model » de Daniel Zhabotinsky, Sketchfab, CC-BY 4.0)
   ace: { name: 'Ace 2011 (citadine)', file: 'models/ace11.glb', len: 3.98, mass: 1120, power: 85000, fmax: 8.5, vmax: 185, steer: 0.6, grip: 2.35 },
   milano: { name: 'Milano 1995 (compacte)', file: 'models/milano95.glb', len: 4.18, mass: 1380, power: 140000, fmax: 9, vmax: 215, steer: 0.55, grip: 2.4 },
+  sigil: { name: 'Sigil 2007 (break)', file: 'models/sigil07.glb', len: 4.85, mass: 1590, power: 200000, fmax: 9, vmax: 235, steer: 0.53, grip: 2.45 },
   asti: { name: 'Asti Stradale 1989 (sportive)', file: 'models/asti89.glb', len: 4.3, mass: 1290, power: 280000, fmax: 11, vmax: 270, steer: 0.52, grip: 2.8 },
   fairheaven: { name: 'Fairheaven 1980 (grande berline)', file: 'models/fairheaven80.glb', len: 5.4, mass: 1850, power: 130000, fmax: 8, vmax: 185, steer: 0.5, grip: 2.2 },
   canyon: { name: 'Canyon 1975 (taxi)', file: 'models/canyon75taxi.glb', len: 5.2, mass: 1700, power: 120000, fmax: 8, vmax: 175, steer: 0.5, grip: 2.2 },
