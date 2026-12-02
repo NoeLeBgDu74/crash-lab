@@ -419,7 +419,7 @@ class Brain {
     if (mag > 7 || this.car.driver.st.ko > 0) { this.mode = 'shock'; this.modeT = 0; if (!(this.car.driver.st.ko > 0)) this.say(LINES.hitBig, true); return; }
     if (mag < 1.6) return;
     if (other === P) this.anger = Math.min(1, this.anger + 0.35 + this.p.aggr * 0.5);
-    this.say(LINES.hitSmall[this.p.mood], true); this.honk(this.p.aggr > 0.5);
+    this.say(LINES.hitSmall[this.p.mood] || LINES.hitSmall.calme, true); this.honk(this.p.aggr > 0.5);
     if (this.p.aggr > 0.5) this.gesture(3);
     if (this.p.mood === 'pressé' && mag < 3.5) { this.mode = 'drive'; return; }
     if (this.p.mood === 'nerveux' && other === P && this.anger > 0.7) { this.mode = 'chase'; this.modeT = 0; return; }

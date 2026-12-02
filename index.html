@@ -39,12 +39,28 @@ body.touch #hud{left:calc(10px + env(safe-area-inset-left));top:calc(8px + env(s
 body.touch #spd{font-size:22px}body.touch #shock{font-size:22px;top:16%}body.touch #rp{bottom:auto;top:52px;width:70vw}body.touch #rp div:last-child{display:none}
 body.touch .bub{font-size:11px;max-width:200px}body.touch #rpHint{top:20%;font-size:12px}
 #rot{display:none}@media (orientation:portrait){body.touch #rot{display:grid;position:fixed;inset:0;place-items:center;background:rgba(10,14,20,.92);z-index:40;font-size:20px;font-weight:700;text-align:center;padding:30px}}
+#players{position:fixed;top:64px;right:10px;min-width:210px;background:rgba(12,16,24,.78);border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:8px 10px;color:#fff;font:12px system-ui;z-index:12;display:none;backdrop-filter:blur(4px)}
+#players .ph{font-weight:800;opacity:.85;margin:0 26px 6px 0;font-size:11px;letter-spacing:.3px}
+#players .pr{display:flex;align-items:center;gap:6px;padding:3px 0}#players .pr i{width:10px;height:10px;border-radius:50%;flex:none;box-shadow:0 0 6px currentColor}
+#players .pr span{flex:1;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px}#players .pr em{font-style:normal;color:#ffd166;font-weight:800}#players .pr small{opacity:.55;width:44px;text-align:right}
+#players .pr.ko{opacity:.4;text-decoration:line-through}#pChat{position:absolute;top:5px;right:6px;background:none;border:0;font-size:16px;cursor:pointer;padding:0}
+#toasts{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:30;display:flex;flex-direction:column;gap:6px;align-items:center;pointer-events:none}
+.toast{background:rgba(15,20,30,.9);color:#fff;padding:7px 16px;border-radius:20px;font:700 13px system-ui;transition:opacity .6s,transform .6s;border-left:4px solid #4ea8ff}.toast.good{border-color:#3ddc84}.toast.warn{border-color:#ff9f43}.toast.out{opacity:0;transform:translateY(-10px)}
+#chatFeed{position:fixed;left:12px;bottom:150px;width:min(380px,70vw);z-index:12;pointer-events:none;font:13px system-ui;color:#fff}
+.chatLine{background:rgba(0,0,0,.5);padding:4px 9px;border-radius:8px;margin-top:4px;transition:opacity 1.5s;text-shadow:0 1px 2px #000}.chatLine.old{opacity:0}
+#chatIn{position:fixed;left:12px;bottom:110px;width:min(380px,70vw);display:none;z-index:31;padding:9px 12px;border-radius:10px;border:2px solid #4ea8ff;background:rgba(10,14,22,.92);color:#fff;font:14px system-ui;outline:none}
+#banner{position:fixed;top:32%;left:50%;transform:translate(-50%,-50%) scale(.6);font:900 64px system-ui;color:#fff;text-shadow:0 4px 18px rgba(0,0,0,.7);opacity:0;pointer-events:none;z-index:32;transition:opacity .25s,transform .25s;white-space:nowrap}
+#banner.show{opacity:1;transform:translate(-50%,-50%) scale(1)}#banner.good{color:#5dff9b}#banner.bad{color:#ff5a5a}
+#scores{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);min-width:300px;background:rgba(12,16,24,.92);border-radius:14px;padding:16px 22px;color:#fff;font:15px system-ui;z-index:33;display:none}
+#scores h3{margin:0 0 10px}#scores div{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.08)}
+@media (max-width:700px){#players{top:auto;bottom:auto;top:8px;right:8px;min-width:150px;font-size:11px}#banner{font-size:40px}}
 .plabel{position:fixed;transform:translate(-50%,-100%);background:rgba(30,110,220,.85);color:#fff;padding:2px 8px;border-radius:6px;font-size:12px;font-weight:700;pointer-events:none;display:none;z-index:11}
 #load{position:fixed;inset:0;display:grid;place-items:center;background:#0d1117;font-size:28px;font-weight:800;letter-spacing:.1em}
 </style>
 </head>
 <body>
 <div id="load">CRASH LAB…</div>
+<div id="players"></div><div id="toasts"></div><div id="chatFeed"></div><input id="chatIn" maxlength="120" placeholder="Message… (Entrée pour envoyer)" autocomplete="off"><div id="banner"></div><div id="scores"></div>
 <div id="hud"><div id="spd">0 <small>km/h</small></div><div>Dégâts <b id="dmgT">0 %</b></div><div class="bar"><i id="dmgB"></i></div><div id="gT" style="font-size:13px;opacity:.8">Dernier choc : —</div></div>
 <div id="help"><b>CRASH LAB</b> <span style="opacity:.6">(H : masquer)</span><br>ZQSD / flèches : conduire<br>Espace : frein à main<br>R : réparer + replacer<br>1-9 : changer de voiture (vrais modèles)<br>E : poser une voiture devant<br>K : klaxon · manette : gâchettes, stick, A frein à main<br>T : ralenti<br><b>P : replay du dernier crash</b><br><b>M : menu (multijoueur, ville/labo, modèles, crash tests)</b><br>L : relancer le crash test (+ / - : vitesse)<br>C : caméra (poursuite / capot / côté / intérieur / libre)<br>Souris (clic maintenu) : tourner autour<br><span style="opacity:.55;font-size:11px">Voitures : « Low poly model » par Daniel Zhabotinsky (Sketchfab), CC-BY 4.0</span></div>
 <div id="cam" style="position:fixed;left:16px;top:16px;background:rgba(10,14,20,.7);padding:6px 12px;border-radius:8px;font-size:13px">Caméra : poursuite</div>

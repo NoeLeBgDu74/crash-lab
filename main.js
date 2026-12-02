@@ -118,6 +118,12 @@ function dynBarrel(x, z) {
   for (let r = 0; r < 5; r++) for (let c = 0; c < 8; c++) dynBox(1.0, 0.5, 0.5, -12 + c * 1.02 + (r % 2) * 0.5, 0.25 + r * 0.5, 150, 35, MAT.brick);
   // barils
   for (let i = 0; i < 12; i++) dynBarrel(14 + (i % 4) * 0.8, 120 + Math.floor(i / 4) * 0.8);
+  // arène de démolition (x 300, z 120) : enceinte de béton, pneus, bosses
+  { const AX = 300, AZ = 120, AR = 46, N = 28;
+    for (let i = 0; i < N; i++) { const a = i / N * Math.PI * 2, x = AX + Math.sin(a) * AR, z = AZ + Math.cos(a) * AR; fixedBox(10.6, 1.6, 1.2, x, 0.8, z, MAT.concrete, 0, a); }
+    fixedBox(7, 0.8, 9, AX, 0.25, AZ, MAT.ramp, 0.1); fixedBox(7, 0.8, 9, AX, 0.25, AZ + 8.5, MAT.ramp, -0.1);
+    for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2; dynBarrel(AX + Math.sin(a) * 20, AZ + Math.cos(a) * 20); }
+  }
   buildMap();
   window.__town = TOWNM.buildTown({ world, R, scene, addStatic, canvasTex, dyn, UP: new THREE.Vector3(0, 1, 0) });
   flushStatic();
@@ -1182,6 +1188,7 @@ class Car {
     if (mag < 1.4) return;
     let hitter = null; for (const ob of oth) { const c = ob && bodyCar.get(ob.handle); if (c && c !== this) { hitter = c; break; } }
     this.ai?.onHit(mag, hitter);
+    if (this === player && hitter?.remote) onPlayerHitRemote(hitter, mag);
     if (Math.hypot(dvx, dvz) > 2) this.cruise = 0; // un atterrissage ne coupe pas le lancement, un choc oui
     // Physique du choc : seule la composante NORMALE du changement de vitesse écrase la tôle
     // (frontal = tout écrase ; choc rasant = surtout des rayures). Écrasement ≈ v·√(m/k) (ressort linéaire, ~0,65 m à 56 km/h).
@@ -1597,7 +1604,7 @@ async function ensureRemote(id, type, color, name) {
   const car = new Car(0, -2000, 0, color, false, type); car.remote = true; car.input.handbrake = false; car.netName = name;
   r.car = car; return r;
 }
-function removeRemote(id) { const r = remotes.get(id); if (!r) return; if (r.car && cars.includes(r.car)) r.car.dispose(); r.label.remove(); remotes.delete(id); updateNetUI(); }
+function removeRemote(id) { const r = remotes.get(id); if (!r) return; if (net.active) toast(`${r.name || 'Un joueur'} a quitté la partie`, 'warn'); if (r.car && cars.includes(r.car)) r.car.dispose(); r.label.remove(); remotes.delete(id); updateNetUI(); }
 function sendHi() { net.broadcast({ t: 'hi', name: myName, type: player.type, color: player.paintColor }); }
 net.on('join', () => { sendHi(); updateNetUI(); });
 net.on('leave', id => removeRemote(id));
@@ -1662,7 +1669,8 @@ function netStatus(t) { const el = document.getElementById('mNetSt'); if (el) el
 function updateNetUI() {
   const el = document.getElementById('mNetPl'); if (!el) return;
   if (!net.active) { el.textContent = ''; return; }
-  el.innerHTML = `<b>${net.host ? 'Hôte' : 'Invité'} — salon ${net.code}</b> · ${remotes.size + 1} joueur(s) : ` + [myName + ' (toi)', ...[...remotes.values()].map(r => r.name)].join(', ');
+  el.innerHTML = `<b>${net.host ? 'Hôte' : 'Invité'} — salon ${net.code}</b> · ${remotes.size + 1} joueur(s) : ` + [myName + ' (toi)', ...[...remotes.values()].map(r => r.name)].join(', ') + '<br>' + [...remotes.entries()].map(([id, r]) => `<button data-tp="${id}">📍 Aller vers ${(r.name || '?').replace(/</g, '&lt;')}</button>`).join(' ');
+  const mm = document.getElementById('mModes'); if (mm) mm.style.display = net.host ? 'flex' : 'none';
 }
 async function hostNet() {
   netStatus('Création du salon…');
@@ -1683,6 +1691,154 @@ async function joinNet(code) {
     const off = (Math.random() - 0.5) * 40; player.repair(); player.place(TOWN_SPAWN.x, TOWN_SPAWN.z + off, 0);
     sendHi(); netStatus('Connecté au salon ' + net.code + ' !'); updateNetUI();
   } catch (e) { netStatus('Échec : ' + e.message); }
+}
+
+// ================== MULTI : joueurs à l'écran, chat, téléportation, modes de jeu ==================
+let myPing = 0, frozen = false;
+const GAME = { mode: 'libre', phase: 'idle', t: 0, wolf: null, scores: {}, out: new Set(), round: 0, winner: null, endT: 0 };
+const ARENA = { x: 300, z: 120, r: 30 };
+const pal = c => '#' + (c ?? 0xffffff).toString(16).padStart(6, '0');
+// --- alertes et fil de discussion ---
+function toast(text, cls = '') {
+  const box = document.getElementById('toasts'); if (!box) return;
+  const el = document.createElement('div'); el.className = 'toast ' + cls; el.textContent = text; box.appendChild(el);
+  setTimeout(() => el.classList.add('out'), 3800); setTimeout(() => el.remove(), 4400);
+}
+function chatLine(name, text, color) {
+  const feed = document.getElementById('chatFeed'); if (!feed) return;
+  const el = document.createElement('div'); el.className = 'chatLine'; el.innerHTML = `<b style="color:${pal(color)}">${name.replace(/</g, '&lt;')}</b> ${text.replace(/</g, '&lt;')}`;
+  feed.appendChild(el); while (feed.children.length > 7) feed.firstChild.remove(); setTimeout(() => el.classList.add('old'), 12000);
+}
+net.on('join', id => { if (net.host) setTimeout(() => net.broadcast({ t: 'game', g: gameSnapshot() }), 600); });
+net.on('leave', id => { GAME.out.delete(id); if (net.host && GAME.wolf === id) setTimeout(pickWolf, 100); });
+// --- ping (aller-retour jusqu'à l'hôte) ---
+setInterval(() => { if (net.active && !net.host) net.broadcast({ t: 'pi', ts: performance.now() }); }, 2000);
+// --- messages ---
+net.on('msg', m => {
+  const from = m.from;
+  if (m.t === 'pi' && net.host) { net.broadcast({ t: 'po', ts: m.ts, to: from }); return; }
+  if (m.t === 'po') { if (m.to === net.id) myPing = Math.round(performance.now() - m.ts); return; }
+  if (m.t === 'hi') { const r = remotes.get(from); if (r) { if (!r.seen) { r.seen = true; toast(`${m.name} a rejoint la partie !`, 'good'); } r.ping = m.ping ?? r.ping; r.dmg = m.dmg ?? r.dmg; } return; }
+  if (m.t === 'dmg') { const r = remotes.get(from); if (r) r.dmg = m.d; return; }
+  if (m.t === 'chat') { const r = remotes.get(from); chatLine(r?.name || '?', m.text, r?.color); if (r?.car) sayBubble(r.car, `${r.name} : ${m.text}`); return; }
+  if (m.t === 'game') { applyGame(m.g); return; }
+  if (m.t === 'out' && net.host) { GAME.out.add(from); hostCheckRound(); return; }
+  if (m.t === 'tag' && net.host) { hostTag(from, m.target); return; }
+});
+// --- état diffusé : dégâts + ping dans le « bonjour » ---
+sendHi = function () { net.broadcast({ t: 'hi', name: myName, type: player.type, color: player.paintColor, ping: net.host ? 0 : myPing, dmg: Math.round(player.damage) }); };
+setInterval(() => { if (net.active) net.broadcast({ t: 'dmg', d: Math.round(player.damage) }); }, 1000);
+
+// --- chat : Entrée pour écrire ---
+const chatIn = document.getElementById('chatIn');
+addEventListener('keydown', e => { if (e.target === chatIn) return; if (e.code === 'Enter' && net.active && !menuOpen) { e.preventDefault(); chatIn.style.display = 'block'; chatIn.focus(); } });
+chatIn?.addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.code === 'Enter') { const t = chatIn.value.trim().slice(0, 120); chatIn.value = ''; chatIn.style.display = 'none'; chatIn.blur(); if (t) { net.broadcast({ t: 'chat', text: t }); chatLine(myName, t, player.paintColor); sayBubble(player, `${myName} : ${t}`); } }
+  if (e.code === 'Escape') { chatIn.value = ''; chatIn.style.display = 'none'; chatIn.blur(); }
+});
+// pendant la saisie, les touches ne pilotent pas la voiture
+addEventListener('keydown', e => { if (e.target?.tagName === 'INPUT') e.stopImmediatePropagation(); }, true);
+addEventListener('keyup', e => { if (e.target?.tagName === 'INPUT') e.stopImmediatePropagation(); }, true);
+
+// --- téléportation près d'un ami ---
+function teleportTo(id) {
+  const r = remotes.get(id); if (!r?.car) return;
+  const q = r.car.curQuat, f = new THREE.Vector3(0, 0, 1).applyQuaternion(q).setY(0).normalize(), p = r.car.curPos.clone().addScaledVector(f, -9);
+  player.place(p.x, p.z, Math.atan2(f.x, f.z)); toast(`Téléporté près de ${r.name}`);
+}
+
+// --- écran des joueurs (en haut à droite) ---
+function updatePlayersHud() {
+  const el = document.getElementById('players'); if (!el) return;
+  if (!net.active) { el.style.display = 'none'; return; }
+  el.style.display = 'block';
+  const rows = [{ id: net.id, name: myName + ' (toi)', color: player.paintColor, ping: net.host ? 0 : myPing, dmg: Math.round(player.damage) }, ...[...remotes.entries()].map(([id, r]) => ({ id, name: r.name, color: r.color, ping: r.ping, dmg: r.dmg }))];
+  const modeName = { libre: 'Libre', derby: 'Démolition', loup: 'Le loup' }[GAME.mode];
+  let h = `<button id="pChat" title="Discuter">💬</button><div class="ph">${net.host ? 'Hôte' : 'Invité'} · ${net.code} · ${modeName}${GAME.mode !== 'libre' && GAME.phase === 'play' ? ' · ' + fmtTime() : ''}</div>`;
+  for (const r of rows) {
+    const wolf = GAME.mode === 'loup' && GAME.wolf === r.id, out = GAME.mode === 'derby' && GAME.out.has(r.id);
+    h += `<div class="pr${out ? ' ko' : ''}"><i style="background:${pal(r.color)}"></i><span>${wolf ? '🐺 ' : ''}${(r.name || '?').replace(/</g, '&lt;')}</span><em>${GAME.mode !== 'libre' ? (GAME.scores[r.id] || 0) + ' pt' : (r.dmg ?? 0) + ' %'}</em><small>${r.ping ?? '…'} ms</small></div>`;
+  }
+  el.innerHTML = h;
+}
+function fmtTime() { const s = Math.max(0, Math.ceil((GAME.mode === 'loup' ? 180 : 999) - GAME.t)); return GAME.mode === 'loup' ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `manche ${GAME.round}`; }
+
+// --- modes de jeu (l'hôte décide, tout le monde applique) ---
+function gameSnapshot() { return { mode: GAME.mode, phase: GAME.phase, t: GAME.t, wolf: GAME.wolf, scores: GAME.scores, out: [...GAME.out], round: GAME.round, winner: GAME.winner }; }
+function allIds() { return [net.id, ...remotes.keys()].sort(); }
+function hostStart(mode) {
+  if (!net.host) return;
+  GAME.mode = mode; GAME.phase = mode === 'libre' ? 'idle' : 'countdown'; GAME.t = 0; GAME.out = new Set(); GAME.winner = null; GAME.round = (GAME.round || 0) + 1;
+  if (mode !== GAME.lastMode) { GAME.scores = {}; GAME.round = 1; } GAME.lastMode = mode;
+  if (mode === 'loup') GAME.wolf = allIds()[Math.floor(Math.random() * allIds().length)];
+  const g = gameSnapshot(); net.broadcast({ t: 'game', g }); GAME.phase = 'idle'; applyGame(g);
+}
+function pickWolf() { const ids = allIds(); GAME.wolf = ids[Math.floor(Math.random() * ids.length)]; net.broadcast({ t: 'game', g: gameSnapshot() }); applyGame(gameSnapshot()); }
+function applyGame(g, start) {
+  const prev = GAME.phase, prevWolf = GAME.wolf;
+  Object.assign(GAME, g); GAME.out = new Set(g.out || []);
+  if (g.phase === 'countdown' && prev !== 'countdown') startCountdown(start !== false);
+  if (GAME.mode === 'loup' && GAME.wolf !== prevWolf && GAME.phase === 'play') { const n = GAME.wolf === net.id ? 'TOI' : remotes.get(GAME.wolf)?.name; banner(`🐺 ${n} est le loup !`, GAME.wolf === net.id ? 'bad' : ''); hornSound(player.curPos, true); }
+  if (g.phase === 'end' && prev !== 'end') { const n = g.winner === net.id ? 'TU GAGNES' : (remotes.get(g.winner)?.name || '?') + ' gagne'; banner(`🏆 ${n} la manche !`, 'good'); }
+  if (g.mode === 'libre' && prev !== 'idle') { banner('Mode libre'); frozen = false; }
+  updatePlayersHud();
+}
+function spawnForMode() { // placement de chacun selon le mode
+  const ids = allIds(), k = Math.max(0, ids.indexOf(net.id)), n = ids.length;
+  player.repair();
+  if (GAME.mode === 'derby') { const a = (k / n) * Math.PI * 2; const x = ARENA.x + Math.sin(a) * ARENA.r, z = ARENA.z + Math.cos(a) * ARENA.r; player.place(x, z, a + Math.PI); }
+  else { const n0 = TOWNM.nodePos(3 + (k % 3), 2 + Math.floor(k / 3) % 3); player.place(n0.x - 1.75, n0.z + 30, 0); }
+}
+function startCountdown() {
+  spawnForMode(); frozen = true;
+  let c = 3; banner('3'); const iv = setInterval(() => { c--; if (c > 0) banner(String(c)); else { clearInterval(iv); banner('GO !', 'good'); frozen = false; if (net.host) { GAME.phase = 'play'; GAME.t = 0; net.broadcast({ t: 'game', g: gameSnapshot() }); } } }, 1000);
+}
+function hostCheckRound() { // démolition : le dernier qui roule gagne
+  if (!net.host || GAME.mode !== 'derby' || GAME.phase !== 'play') return;
+  const alive = allIds().filter(id => !GAME.out.has(id));
+  if (alive.length <= 1 && allIds().length > 1) { GAME.winner = alive[0] || null; if (GAME.winner) GAME.scores[GAME.winner] = (GAME.scores[GAME.winner] || 0) + 1; GAME.phase = 'end'; net.broadcast({ t: 'game', g: gameSnapshot() }); applyGame(gameSnapshot()); setTimeout(() => { if (GAME.mode === 'derby' && GAME.phase === 'end') hostStart('derby'); }, 6000); }
+}
+function hostTag(from, target) { // le loup a touché quelqu'un
+  if (GAME.mode !== 'loup' || GAME.phase !== 'play' || GAME.wolf !== from || (GAME.tagT || 0) > GAME.t) return;
+  GAME.wolf = target; GAME.tagT = GAME.t + 3; net.broadcast({ t: 'game', g: gameSnapshot() }); applyGame(gameSnapshot());
+}
+// collision avec un autre joueur : si je suis le loup, je l'attrape
+function onPlayerHitRemote(car, mag) {
+  if (GAME.mode !== 'loup' || GAME.phase !== 'play' || GAME.wolf !== net.id || mag < 1.2) return;
+  const id = [...remotes.entries()].find(([, r]) => r.car === car)?.[0]; if (!id) return;
+  if (net.host) hostTag(net.id, id); else net.broadcast({ t: 'tag', target: id });
+}
+let gameTick = 0, outSent = false;
+function updateGame(dt) {
+  if (!net.active) return;
+  const now = performance.now(); dt = Math.min(1, (now - (updateGame.last || now)) / 1000); updateGame.last = now; // horloge réelle
+  GAME.t += dt;
+  // démolition : je suis éliminé si ma voiture ne peut plus rouler
+  if (GAME.mode === 'derby' && GAME.phase === 'play' && !GAME.out.has(net.id) && !outSent) {
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(player.curQuat).y; player.flipT = up < 0.3 ? (player.flipT || 0) + dt : 0;
+    if (player.damage >= 85 || (player.engine ?? 1) < 0.12 || player.flipT > 4 || player.wheelDefs.filter(w => w.off).length >= 2) {
+      outSent = true; banner('💥 ÉLIMINÉ', 'bad'); if (net.host) { GAME.out.add(net.id); hostCheckRound(); } else net.broadcast({ t: 'out' });
+    }
+  }
+  if (GAME.phase !== 'play') outSent = false;
+  // le loup : 1 point par seconde pour tous ceux qui ne sont pas le loup ; manche de 3 minutes
+  if (net.host && GAME.mode === 'loup' && GAME.phase === 'play') {
+    gameTick += dt; if (gameTick >= 1) { gameTick -= 1; for (const id of allIds()) if (id !== GAME.wolf) GAME.scores[id] = (GAME.scores[id] || 0) + 1; net.broadcast({ t: 'game', g: gameSnapshot() }); }
+    if (GAME.t > 180) { const best = Object.entries(GAME.scores).sort((a, b) => b[1] - a[1])[0]; GAME.winner = best?.[0]; GAME.phase = 'end'; net.broadcast({ t: 'game', g: gameSnapshot() }); applyGame(gameSnapshot()); setTimeout(() => { if (GAME.mode === 'loup' && GAME.phase === 'end') hostStart('loup'); }, 7000); }
+  }
+  // étiquettes : loup en rouge, éliminé en gris
+  for (const [id, r] of remotes) { const wolf = GAME.mode === 'loup' && GAME.wolf === id, out = GAME.mode === 'derby' && GAME.out.has(id); r.label.textContent = (wolf ? '🐺 ' : '') + r.name + (out ? ' (KO)' : ''); r.label.style.background = wolf ? 'rgba(220,40,40,.9)' : out ? 'rgba(90,90,90,.85)' : ''; }
+  if ((updateGame.hudT = (updateGame.hudT || 0) - dt) <= 0) { updateGame.hudT = 0.25; updatePlayersHud(); }
+}
+function banner(text, cls = '') { const b = document.getElementById('banner'); if (!b) return; b.textContent = text; b.className = 'show ' + cls; clearTimeout(banner.t); banner.t = setTimeout(() => b.className = '', 1600); }
+// tableau des scores (Tab maintenu)
+addEventListener('keydown', e => { if (e.code === 'Tab' && net.active) { e.preventDefault(); showScores(true); } });
+addEventListener('keyup', e => { if (e.code === 'Tab') showScores(false); });
+function showScores(on) {
+  const el = document.getElementById('scores'); if (!el) return; el.style.display = on ? 'block' : 'none'; if (!on) return;
+  const rows = allIds().map(id => ({ id, name: id === net.id ? myName + ' (toi)' : remotes.get(id)?.name || '?', s: GAME.scores[id] || 0 })).sort((a, b) => b.s - a.s);
+  el.innerHTML = `<h3>Scores — ${{ libre: 'mode libre', derby: 'Démolition', loup: 'Le loup' }[GAME.mode]}</h3>` + rows.map((r, i) => `<div><span>${i + 1}. ${r.name.replace(/</g, '&lt;')}</span><b>${r.s}</b></div>`).join('');
 }
 
 // change de modèle (touches 1-4) : la nouvelle voiture prend la place de l'ancienne
@@ -1872,6 +2028,7 @@ function readInput() {
   i.brake = Math.max(k('KeyS'), k('ArrowDown'), pad ? pad.brk : 0, touchIn.brk);
   i.steer = kSteer || (pad && pad.steer) || steerTouch;
   i.handbrake = !!keys.Space || (pad && pad.hb) || touchIn.hb;
+  if (frozen) { i.throttle = 0; i.brake = 1; i.handbrake = true; }
   if (pad && (pad.rx || pad.ry)) { orbit.yaw -= pad.rx * 0.06; orbit.pitch = THREE.MathUtils.clamp(orbit.pitch + pad.ry * 0.03, -0.1, 1.3); orbit.t = 2; }
 }
 
@@ -1968,7 +2125,7 @@ function frame(now) {
   peds.update(dt * timeScale, traffic.inTown(player.curPos));
   updateSirens();
   updateBubbles(dt);
-  netUpdate(dt);
+  netUpdate(dt); updateGame(dt);
   updateLoops(player, dt);
   updateCamera(dt);
   hud.spd.innerHTML = `${Math.round(Math.abs(player.speed) * 3.6)} <small>km/h</small>`;
@@ -1986,6 +2143,8 @@ menu.innerHTML = `<h2>CRASH LAB — menu</h2>
 <div class="row"><input id="mNetCode" maxlength="4" placeholder="Code" style="width:90px;padding:7px;border-radius:8px;border:1px solid #39424f;background:#151a22;color:#fff;text-transform:uppercase"><button id="mNetJoin">Rejoindre</button><button id="mNetLeave">Quitter</button></div>
 <input id="mNetLink" readonly onclick="this.select()" style="display:none;margin-top:6px;padding:6px;border-radius:8px;border:1px solid #39424f;background:#151a22;color:#9fd">
 <div id="mNetSt" class="hint"></div><div id="mNetPl" class="hint"></div>
+<div class="row" id="mModes" style="display:none"><button data-mode="libre">Libre</button><button data-mode="derby">💥 Démolition</button><button data-mode="loup">🐺 Le loup</button></div>
+<div class="hint">Entrée : discuter · Tab : scores · Démolition = le dernier qui roule gagne · Le loup = touche un joueur pour lui refiler le loup</div>
 <div class="sec">Lieu</div><div class="row"><button id="mTown">Ville (trafic, feux, chantier)</button><button id="mLab">Labo de crash test</button></div>
 <div class="sec">Modèle</div><div class="row" id="mModels"></div>
 <div class="sec">Crash test</div><div class="row" id="mTests"></div>
@@ -2020,6 +2179,9 @@ document.getElementById('mNetName').value = myName;
 document.getElementById('mNetName').onchange = e => { myName = e.target.value.trim().slice(0, 16) || myName; localStorage.setItem('cl.name', myName); if (net.active) sendHi(); updateNetUI(); };
 document.getElementById('mNetHost').onclick = () => hostNet();
 document.getElementById('mNetJoin').onclick = () => joinNet(document.getElementById('mNetCode').value);
+document.getElementById('mNetPl').onclick = e => { const id = e.target.dataset?.tp; if (id) { teleportTo(id); toggleMenu(false); } };
+document.getElementById('mModes').onclick = e => { const m = e.target.dataset?.mode; if (m) { hostStart(m); toggleMenu(false); } };
+document.getElementById('players').onclick = e => { if (e.target.id === 'pChat') { chatIn.style.display = 'block'; chatIn.focus(); } };
 document.getElementById('mNetLeave').onclick = () => { net.leave(); for (const id of [...remotes.keys()]) removeRemote(id); for (const c of aiProxies.values()) if (typeof c === 'object') c.dispose(); aiProxies.clear(); traffic.disabled = false; netStatus('Partie quittée.'); updateNetUI(); };
 document.getElementById('mTown').onclick = () => { toggleMenu(false); goTown(); };
 document.getElementById('mLab').onclick = () => { toggleMenu(false); goLab(); };
@@ -2032,7 +2194,7 @@ function toggleMenu(open = !menuOpen) {
 }
 addEventListener('keydown', e => { if (e.code === 'KeyM') toggleMenu(); });
 
-window.CL = { weather, STREAM, world, dyn, recordFrame, peds, net, remotes, aiProxies, hostNet, joinNet, traffic, town, goTown, goLab, TOWNM, startReplay, stopReplay, RP, REC, get lastCrash() { return lastCrash; }, renderer, scene, set belt(v) { belt = v; }, get belt() { return belt; }, toggleMenu, get testMode() { return testMode; }, set testMode(v) { testMode = v; }, crashTest, switchType, get player() { return player; }, setSlow(v) { timeScale = v; hud.slow.style.display = v < 1 ? 'block' : 'none'; hud.slow.textContent = `RALENTI ×${v}`; }, cars, free, camera, THREE, get camMode() { return camMode; }, set camMode(v) { camMode = v; hud.cam.textContent = CAM_NAMES[v]; } }; // outil de test
+window.CL = { GAME, hostStart, hostTag, teleportTo, get player() { return player; }, weather, STREAM, world, dyn, recordFrame, peds, net, remotes, aiProxies, hostNet, joinNet, traffic, town, goTown, goLab, TOWNM, startReplay, stopReplay, RP, REC, get lastCrash() { return lastCrash; }, renderer, scene, set belt(v) { belt = v; }, get belt() { return belt; }, toggleMenu, get testMode() { return testMode; }, set testMode(v) { testMode = v; }, crashTest, switchType, get player() { return player; }, setSlow(v) { timeScale = v; hud.slow.style.display = v < 1 ? 'block' : 'none'; hud.slow.textContent = `RALENTI ×${v}`; }, cars, free, camera, THREE, get camMode() { return camMode; }, set camMode(v) { camMode = v; hud.cam.textContent = CAM_NAMES[v]; } }; // outil de test
 goTown(); // on démarre en ville
 const roomQ = new URLSearchParams(location.search).get('room'); if (roomQ) setTimeout(() => joinNet(roomQ), 800);
 document.getElementById('load').remove();
