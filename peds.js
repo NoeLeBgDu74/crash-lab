@@ -1,7 +1,7 @@
 // PIÉTONS : corps articulés instanciés, trajets sur les trottoirs, passages piétons aux feux,
 // personnalités et réactions humaines (esquive, fuite, curiosité, colère), choc → poupée de chiffon physique.
 import * as THREE from 'three';
-import { TOWN, nodePos, lightState } from './town.js';
+import { TOWN, nodePos, lightState, obstaclesNear } from './town.js';
 
 const HR = TOWN.road / 2, WALK = HR + 1.5; // ligne de marche à 5 m de l'axe de la rue
 const N = 56;
@@ -238,15 +238,42 @@ export class Peds {
       if (p.stT > (p.stDur || 25)) { p.state = 'walk'; p.stT = 0; }
     } else if (p.state === 'angry') { sp = 0; if (p.stT > 3.5) { p.state = 'walk'; p.stT = 0; } }
     if (dir && sp > 0) {
-      // évite les autres piétons (et ne marche pas dans une voiture arrêtée)
+      // évite les autres piétons
       for (const q of this.list) { if (q === p || !q.alive || q.state === 'down') continue; _v.copy(p.pos).sub(q.pos); const dq = _v.length(); if (dq < 0.7 && dq > 0.01) dir.addScaledVector(_v.normalize(), 0.6 * (0.7 - dq)); }
+      // contourne poteaux, lampadaires, troncs : on dévie sur le côté avant d'y arriver
+      for (const o of obstaclesNear(p.pos.x, p.pos.z)) {
+        const ox = o.x - p.pos.x, oz = o.z - p.pos.z, ahead = ox * dir.x + oz * dir.z, lat = ox * dir.z - oz * dir.x, need = o.r + 0.35;
+        if (ahead > 0 && ahead < 1.8 && Math.abs(lat) < need) { const s2 = lat >= 0 ? -1 : 1; dir.x += dir.z * s2 * 0.9 * (1 - ahead / 1.8); dir.z -= dir.x * s2 * 0.9 * (1 - ahead / 1.8); }
+      }
+      // contourne une voiture arrêtée devant (au lieu de lui rentrer dedans)
+      for (const c of this.cars) {
+        if (Math.abs(c.speed) > 0.5) continue; _v.copy(c.curPos).sub(p.pos); if (_v.lengthSq() > 36) continue;
+        const ahead = _v.x * dir.x + _v.z * dir.z, lat = _v.x * dir.z - _v.z * dir.x;
+        if (ahead > 0 && ahead < 3.5 && Math.abs(lat) < 2.6) { const s2 = lat >= 0 ? -1 : 1; dir.x += dir.z * s2 * 0.7; dir.z -= dir.x * s2 * 0.7; }
+      }
       dir.y = 0; dir.normalize();
-      p.pos.addScaledVector(dir, sp * dt);
+      this.step(p, dir.x * sp * dt, dir.z * sp * dt);
       const yaw = Math.atan2(dir.x, dir.z); let dy = yaw - p.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.yaw += dy * Math.min(1, dt * 10);
     }
     p.curSpeed = sp;
     // hauteur : sur le trottoir 14 cm, sur la chaussée 0
     p.pos.y += ((this.onRoad(p) ? 0.01 : 0.14) - p.pos.y) * Math.min(1, dt * 12);
+  }
+  // zone praticable : chaussée + trottoirs (jamais dans les jardins, les haies ou les maisons)
+  walkable(x, z) {
+    const fx = (x - TOWN.x0) / TOWN.S, fz = (z - TOWN.z0) / TOWN.S;
+    if (fx < -0.05 || fz < -0.05 || fx > TOWN.NX - 0.95 || fz > TOWN.NZ - 0.95) return false;
+    return Math.min(Math.abs(fx - Math.round(fx)), Math.abs(fz - Math.round(fz))) * TOWN.S <= HR + 2.75;
+  }
+  step(p, dx, dz) { // avance en glissant le long des limites et des obstacles
+    const ok = (x, z) => this.walkable(x, z) && !obstaclesNear(x, z).some(o => (x - o.x) ** 2 + (z - o.z) ** 2 < (o.r + 0.25) ** 2);
+    if (ok(p.pos.x + dx, p.pos.z + dz)) { p.pos.x += dx; p.pos.z += dz; }
+    else if (ok(p.pos.x + dx, p.pos.z)) p.pos.x += dx;
+    else if (ok(p.pos.x, p.pos.z + dz)) p.pos.z += dz;
+    else if (!this.walkable(p.pos.x, p.pos.z)) { // déjà hors zone (apparu dedans) : revient vers la rue la plus proche
+      const fx = (p.pos.x - TOWN.x0) / TOWN.S, fz = (p.pos.z - TOWN.z0) / TOWN.S;
+      if (Math.abs(fx - Math.round(fx)) < Math.abs(fz - Math.round(fz))) p.pos.x += Math.sign(TOWN.x0 + Math.round(fx) * TOWN.S - p.pos.x) * 0.05; else p.pos.z += Math.sign(TOWN.z0 + Math.round(fz) * TOWN.S - p.pos.z) * 0.05;
+    }
   }
   carsNear(pos, r) { return this.cars.some(c => c.curPos.distanceTo(pos) < r && Math.abs(c.speed) > 1); }
   collide(p) {
@@ -258,8 +285,8 @@ export class Peds {
         const v = c.body.linvel(), sp = Math.hypot(v.x, v.z);
         if (sp > 2.2) { this.knockDown(p, c, rel.clone()); return; }
         // poussé doucement : il recule et râle
-        const push = _v2.set(loc.x, 0, 0).applyQuaternion(c.curQuat); push.y = 0; if (push.lengthSq() < 1e-4) push.set(1, 0, 0); p.pos.addScaledVector(push.normalize(), 0.06);
-        if (p.state !== 'angry' && sp > 0.4) { p.state = 'angry'; p.stT = 0; p.look = c.curPos.clone(); p.lookT = 3; this.say(p, L.angry, true); }
+        const push = _v2.set(loc.x, 0, 0).applyQuaternion(c.curQuat); push.y = 0; if (push.lengthSq() < 1e-4) push.set(1, 0, 0); push.normalize(); this.step(p, push.x * 0.06, push.z * 0.06);
+        if (p.state !== 'angry' && sp > 0.8) { p.state = 'angry'; p.stT = 0; p.look = c.curPos.clone(); p.lookT = 3; this.say(p, L.angry, true); }
       }
     }
   }

@@ -84,7 +84,12 @@ function gable(w, l, h, x, y, z, ry, mat) { // toit à deux pans (prisme)
 }
 
 // ---------- arbres ----------
-function bareTree(x, z, s = 1, leaves = 0) { // feuillu d'hiver : tronc + branches récursives (comme sur la photo)
+// obstacles ponctuels (troncs, poteaux, lampadaires) rangés par cases de 8 m, pour les piétons
+const OBST = new Map();
+function addObst(x, z, r) { const k = Math.floor(x / 8) + ',' + Math.floor(z / 8); if (!OBST.has(k)) OBST.set(k, []); OBST.get(k).push({ x, z, r }); }
+export function obstaclesNear(x, z) { const out = [], cx = Math.floor(x / 8), cz = Math.floor(z / 8); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const a = OBST.get((cx + i) + ',' + (cz + j)); if (a) out.push(...a); } return out; }
+function bareTree(x, z, s = 1, leaves = 0) {
+  addObst(x, z, 0.3 * s); // feuillu d'hiver : tronc + branches récursives (comme sur la photo)
   const parts = [];
   const branch = (p, dir, len, r, depth) => {
     const end = p.clone().addScaledVector(dir, len);
@@ -104,6 +109,7 @@ function bareTree(x, z, s = 1, leaves = 0) { // feuillu d'hiver : tronc + branch
   ctx.world.createCollider(ctx.R.ColliderDesc.cylinder(1.6 * s, 0.25 * s), b);
 }
 function pineTree(x, z, s = 1) {
+  addObst(x, z, 0.3 * s);
   ctx.addStatic(new THREE.CylinderGeometry(0.15 * s, 0.22 * s, 2 * s, 6).translate(x, s, z), ctx.TM.bark, true);
   for (let k = 0; k < 3; k++) ctx.addStatic(new THREE.ConeGeometry((2.2 - k * 0.55) * s, 2.6 * s, 7).translate(x, (2.2 + k * 1.5) * s, z), ctx.TM.pine, true);
   const b = ctx.world.createRigidBody(ctx.R.RigidBodyDesc.fixed().setTranslation(x, s, z)); ctx.world.createCollider(ctx.R.ColliderDesc.cylinder(s, 0.22 * s), b);
@@ -146,6 +152,7 @@ let lampMesh, lampCount = 0;
 const LC = { R: new THREE.Color(0xff2a1a), Y: new THREE.Color(0xffb21a), G: new THREE.Color(0x2aff6a), off: new THREE.Color(0x1a1a1a) };
 function addLampInstances(n) { const i = lampCount; lampCount += n; return i; }
 function signalHead(pos, facing, M, tall = 3.2) { // poteau + tête 3 feux tournée vers « facing » (direction d'arrivée inversée)
+  addObst(pos.x, pos.z, 0.15);
   ctx.addStatic(new THREE.CylinderGeometry(0.07, 0.09, tall, 8).translate(pos.x, tall / 2, pos.z), M.metal, true);
   const yaw = Math.atan2(-facing.x, -facing.z);
   ctx.addStatic(new THREE.BoxGeometry(0.34, 0.95, 0.24).rotateY(yaw).translate(pos.x, tall + 0.1, pos.z), M.dark, true);
@@ -348,6 +355,7 @@ export function buildTown(c) {
 }
 
 function streetLamp(x, z, s, M) {
+  addObst(x, z, 0.15);
   ctx.addStatic(new THREE.CylinderGeometry(0.06, 0.09, 6, 6).translate(x, 3, z), M.metal, true);
   ctx.addStatic(new THREE.BoxGeometry(1.2, 0.06, 0.08).translate(x - s * 0.55, 5.95, z), M.metal, false);
   ctx.addStatic(new THREE.BoxGeometry(0.45, 0.1, 0.22).translate(x - s * 1.1, 5.9, z), M.white, false);
