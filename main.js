@@ -5,7 +5,7 @@ import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 const V = Date.now();
 const { loadCarModel } = await import('./realcar.js?v=' + V);
-const TOWNM = await import('./town.js?v=' + V);
+const TOWNM = await import('./town.js'); // même instance que traffic.js et peds.js (sinon deux copies du module)
 const TRAF = await import('./traffic.js?v=' + V);
 const NETM = await import('./net.js?v=' + V);
 const PEDS = await import('./peds.js?v=' + V);
@@ -815,6 +815,7 @@ class Car {
     D.neck.rotation.set(D.neck.userData.rest + s.hp + (s.ko > 0 ? 0.5 : 0), look, -s.hr);
     for (const A of D.arms) {
       const r = A.shd.userData.rest, f = s.flail;
+      if (this.ai && this.ai.phoneT > 0 && A === D.arms[0]) { A.shd.rotation.set(-2.3, 0, 0.55); A.el.rotation.x = -2.3; continue; } // au téléphone, main à l'oreille
       if (this.gesture > 0 && A === D.arms[0]) { A.shd.rotation.set(-2.7 + Math.sin(simStep * 0.35) * 0.25, 0, 0.35); A.el.rotation.x = -0.5; continue; }
       A.shd.rotation.set(r.x - f * 0.9 + (s.ko > 0 ? 0.9 : 0), 0, r.z + A.sx * f * 0.6 - s.tr * 0.5);
       A.el.rotation.x = A.el.userData.rest + f * 0.8 + (s.ko > 0 ? 0.6 : 0);

@@ -84,6 +84,29 @@ function gable(w, l, h, x, y, z, ry, mat) { // toit à deux pans (prisme)
 }
 
 // ---------- arbres ----------
+// mobilier où les piétons s'assoient / attendent : { x, z, yaw (face à la rue), kind }
+export const SEATS = [];
+function bench(x, z, yaw, M) {
+  const c = Math.cos(yaw), s = Math.sin(yaw), P = (lx, lz) => [x + lx * c + lz * s, z - lx * s + lz * c];
+  const wood = M.door;
+  const add = (sx, sy, sz, lx, y, lz) => { const [px, pz] = P(lx, lz); ctx.addStatic(new THREE.BoxGeometry(sx, sy, sz).rotateY(yaw).translate(px, y, pz), wood, true); };
+  add(1.7, 0.06, 0.42, 0, 0.6, 0); add(1.7, 0.4, 0.05, 0, 0.86, -0.22);
+  for (const lx of [-0.75, 0.75]) { const [px, pz] = P(lx, 0); ctx.addStatic(new THREE.BoxGeometry(0.06, 0.45, 0.4).rotateY(yaw).translate(px, 0.37, pz), M.metal, false); }
+  for (const lx of [-0.6, 0.6]) { const [px, pz] = P(lx, -0.05); addObst(px, pz, 0.45); }
+  for (const lx of [-0.45, 0.45]) { const [px, pz] = P(lx, 0.12); SEATS.push({ x: px, z: pz, yaw, kind: 'bench', busy: null }); }
+}
+function busStop(x, z, yaw, M) {
+  const c = Math.cos(yaw), s = Math.sin(yaw), P = (lx, lz) => [x + lx * c + lz * s, z - lx * s + lz * c];
+  const glass = M.glassStop || (M.glassStop = new THREE.MeshStandardMaterial({ color: 0x9fb8c8, transparent: true, opacity: 0.35, roughness: 0.1, depthWrite: false }));
+  { const [px, pz] = P(0, -0.7); ctx.addStatic(new THREE.BoxGeometry(3.2, 2.1, 0.04).rotateY(yaw).translate(px, 1.25, pz), glass, false); }
+  { const [px, pz] = P(0, 0); ctx.addStatic(new THREE.BoxGeometry(3.4, 0.08, 1.6).rotateY(yaw).translate(px, 2.35, pz), M.metal, true); }
+  for (const lx of [-1.6, 1.6]) { const [px, pz] = P(lx, -0.7); ctx.addStatic(new THREE.BoxGeometry(0.06, 2.3, 0.06).rotateY(yaw).translate(px, 1.25, pz), M.metal, true); addObst(px, pz, 0.2); }
+  { const [px, pz] = P(0, -0.5); ctx.addStatic(new THREE.BoxGeometry(2.4, 0.06, 0.35).rotateY(yaw).translate(px, 0.6, pz), M.metal, false); }
+  { const [px, pz] = P(2.1, 0.4); ctx.addStatic(new THREE.CylinderGeometry(0.04, 0.04, 2.6, 6).translate(px, 1.44, pz), M.metal, false); addObst(px, pz, 0.15);
+    ctx.addStatic(new THREE.BoxGeometry(0.5, 0.5, 0.04).rotateY(yaw).translate(px, 2.6, pz), M.busSign || (M.busSign = new THREE.MeshStandardMaterial({ map: ctx.canvasTex(64, 64, (g) => { g.fillStyle = '#1f6fd1'; g.fillRect(0, 0, 64, 64); g.fillStyle = '#fff'; g.font = 'bold 22px sans-serif'; g.textAlign = 'center'; g.fillText('BUS', 32, 40); }, 1) })), false); }
+  for (const lx of [-0.8, 0, 0.8]) { const [px, pz] = P(lx, -0.38); SEATS.push({ x: px, z: pz, yaw, kind: 'bus', busy: null }); }
+  for (const lx of [-1.0, 1.2]) { const [px, pz] = P(lx, 0.3); SEATS.push({ x: px, z: pz, yaw, kind: 'busStand', busy: null }); }
+}
 // obstacles ponctuels (troncs, poteaux, lampadaires) rangés par cases de 8 m, pour les piétons
 const OBST = new Map();
 function addObst(x, z, r) { const k = Math.floor(x / 8) + ',' + Math.floor(z / 8); if (!OBST.has(k)) OBST.set(k, []); OBST.get(k).push({ x, z, r }); }
@@ -326,6 +349,17 @@ export function buildTown(c) {
         if (rnd() < 0.7) bareTree(lx + rr(-6, 6), lz + (c2 === 0 ? 6 : -6), rr(0.8, 1.3), rnd() < 0.25 ? 1 : 0);
       }
     }
+    // mobilier : bancs (centre, parc, un peu partout) et abribus (un pâté sur trois)
+    { const sides = [[bx0 + 0.15, mz, -Math.PI / 2, bl], [bx1 - 0.15, mz, Math.PI / 2, bl], [mx, bz0 + 0.15, Math.PI, bw], [mx, bz1 - 0.15, 0, bw]];
+      // yaw = direction vers la rue (le banc tourne le dos au pâté)
+      for (const [sx2, sz2, yaw, len] of sides) {
+        const off = (rnd() - 0.5) * (len - 30), along = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+        const inward = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)).negate(); // vers l'intérieur du pâté
+        const px = sx2 + along.x * off + inward.x * (side - 0.75), pz = sz2 + along.z * off + inward.z * (side - 0.75);
+        const r0 = rnd();
+        if ((kind === 'center' || kind === 'park') ? r0 < 0.8 : r0 < 0.25) bench(px, pz, yaw, M);
+        else if (r0 > 0.86 && kind !== 'country') busStop(px, pz, yaw, M);
+      } }
     // lampadaires le long des trottoirs
     for (let z = bz0 + 6; z < bz1 - 6; z += 28) for (const xx of [bx0 + 0.6, bx1 - 0.6]) streetLamp(xx, z, xx < mx ? -1 : 1, M);
   }

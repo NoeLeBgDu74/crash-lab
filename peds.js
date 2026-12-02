@@ -1,7 +1,8 @@
 // PIÉTONS : corps articulés instanciés, trajets sur les trottoirs, passages piétons aux feux,
 // personnalités et réactions humaines (esquive, fuite, curiosité, colère), choc → poupée de chiffon physique.
 import * as THREE from 'three';
-import { TOWN, nodePos, lightState, obstaclesNear } from './town.js';
+import { TOWN, nodePos, lightState, obstaclesNear, SEATS } from './town.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const HR = TOWN.road / 2, WALK = HR + 1.5; // ligne de marche à 5 m de l'axe de la rue
 const N = 56;
@@ -47,6 +48,13 @@ export class Peds {
       thigh: [new THREE.CapsuleGeometry(0.075, 0.3, 4, 8), 2], shin: [new THREE.CapsuleGeometry(0.06, 0.32, 4, 8), 2],
       uarm: [new THREE.CapsuleGeometry(0.05, 0.2, 4, 8), 2], farm: [new THREE.CapsuleGeometry(0.044, 0.18, 4, 8), 2],
     };
+    // chiens (un par promeneur) + laisses
+    const dogGeo = mergeGeometries([new THREE.BoxGeometry(0.2, 0.22, 0.55).translate(0, 0.36, 0), new THREE.BoxGeometry(0.16, 0.16, 0.22).translate(0, 0.5, 0.33), new THREE.BoxGeometry(0.06, 0.08, 0.06).translate(0, 0.46, 0.45),
+      ...[[0.07, 0.2], [-0.07, 0.2], [0.07, -0.2], [-0.07, -0.2]].map(([x, z]) => new THREE.BoxGeometry(0.05, 0.26, 0.05).translate(x, 0.13, z)), new THREE.BoxGeometry(0.04, 0.04, 0.2).rotateX(-0.6).translate(0, 0.48, -0.32)]);
+    this.dogMesh = new THREE.InstancedMesh(dogGeo, new THREE.MeshStandardMaterial({ roughness: 0.9 }), N); this.dogMesh.castShadow = true; this.dogMesh.frustumCulled = false;
+    for (let i = 0; i < N; i++) { this.dogMesh.setMatrixAt(i, _m.makeScale(0, 0, 0)); this.dogMesh.setColorAt(i, new THREE.Color(0x6b4a2b)); } this.scene.add(this.dogMesh);
+    this.leash = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 6), 3)), new THREE.LineBasicMaterial({ color: 0x222222 }));
+    this.leash.frustumCulled = false; this.scene.add(this.leash);
     this.im = {};
     for (const [k, [g, mult]] of Object.entries(parts)) {
       const m = new THREE.InstancedMesh(g, mat(), N * mult); m.castShadow = true; m.frustumCulled = false; m.count = N * mult;
@@ -90,7 +98,11 @@ export class Peds {
         anchor: { mesh: { position: new THREE.Vector3(), parent: true } } };
       ped.to.prev = ped.from;
       this.list[idx] = ped; this.colorize(ped);
-      if (Math.random() < 0.32 && per.mood !== 'joggeur') this.companion(ped);
+      // une place libre (banc, abribus) à portée ? on l'y installe
+      if (Math.random() < 0.3) { const seats = SEATS.filter(s => !s.busy && Math.hypot(s.x - P.curPos.x, s.z - P.curPos.z) > 35 && Math.hypot(s.x - P.curPos.x, s.z - P.curPos.z) < 120); const s = seats[Math.floor(Math.random() * seats.length)];
+        if (s) { s.busy = ped; ped.seat = s; ped.pos.set(s.x, 0.14, s.z); ped.yaw = s.yaw; ped.state = s.kind === 'bench' ? 'sit' : 'idle'; ped.phone = s.kind !== 'bench' && Math.random() < 0.7; ped.stT = 0; ped.idleT = undefined; ped.sitT = 25 + Math.random() * 70; return ped; } }
+      if (Math.random() < 0.13 && (per.mood === 'tranquille' || per.mood === 'âgé')) { ped.dog = { pos: ped.pos.clone(), yaw: 0, phase: 0 }; this.dogMesh.setColorAt(idx, new THREE.Color(pick([0x6b4a2b, 0x1b1b1b, 0xd8c8a0, 0x8a5a2b, 0xf0f0ea]))); this.dogMesh.instanceColor.needsUpdate = true; }
+      else if (Math.random() < 0.32 && per.mood !== 'joggeur') this.companion(ped);
       return ped;
     }
   }
@@ -193,7 +205,9 @@ export class Peds {
     // un PNJ automobiliste qui renverse quelqu'un s'arrête, choqué
     if (car.ai) { car.ai.mode = 'stopped'; car.ai.modeT = 0; car.ai.say(['Oh non… oh non non non…', 'Il a surgi de nulle part !', 'Appelez une ambulance !!'], true); }
   }
-  hide(p) { const z = _m.makeScale(0, 0, 0); for (const [k, m] of Object.entries(this.im)) { const mult = ['thigh', 'shin', 'uarm', 'farm'].includes(k) ? 2 : 1; for (let s = 0; s < mult; s++) m.setMatrixAt(p.idx * mult + s, z); m.instanceMatrix.needsUpdate = true; } }
+  hide(p) {
+    if (p.dog) { this.dogMesh.setMatrixAt(p.idx, _m.makeScale(0, 0, 0)); this.dogMesh.instanceMatrix.needsUpdate = true; const a = this.leash.geometry.attributes.position; for (let k = 0; k < 6; k++) a.array[p.idx * 6 + k] = 0; a.needsUpdate = true; p.dog = null; }
+    if (p.seat) { p.seat.busy = null; p.seat = null; } const z = _m.makeScale(0, 0, 0); for (const [k, m] of Object.entries(this.im)) { const mult = ['thigh', 'shin', 'uarm', 'farm'].includes(k) ? 2 : 1; for (let s = 0; s < mult; s++) m.setMatrixAt(p.idx * mult + s, z); m.instanceMatrix.needsUpdate = true; } }
 
   // ---------- mise à jour ----------
   update(dt, inTown) {
@@ -303,6 +317,8 @@ export class Peds {
     else if (p.state === 'goto') {
       dir = _v2.copy(p.target).sub(p.pos); dir.y = 0; const dist = dir.length(); dir.normalize(); sp = p.gotoSpeed || 1.4;
       if (dist < 0.5 || p.stT > 20) { sp = 0; p.state = 'idle'; p.stT = 0; const f = p.onArrive; p.onArrive = null; f?.(); }
+    } else if (p.state === 'sit' || (p.state === 'idle' && p.seat)) {
+      sp = 0; if (p.stT > (p.sitT || 40)) { if (p.seat) p.seat.busy = null; p.seat = null; p.phone = false; p.state = 'walk'; p.stT = 0; p.relink = true; }
     } else if (p.state === 'idle') { sp = 0; if (p.idleT !== undefined && p.stT > p.idleT) { const f = p.after; p.after = null; p.idleT = undefined; f?.(); } }
     if (dir && sp > 0) {
       // évite les autres piétons
@@ -379,6 +395,8 @@ export class Peds {
     if (p.state === 'watch' && p.per.curious > 0.6 && !p.helpMode) { S.sR.rotation.set(-1.35, 0, -0.2); S.eR.rotation.set(-0.7, 0, 0); } // filme avec son téléphone
     if (p.state === 'angry') { S.sR.rotation.set(-2.8 + Math.sin(this.t * 18) * 0.25, 0, -0.3); S.eR.rotation.set(-0.5, 0, 0); }
     if ((p.state === 'idle' || p.state === 'follow') && p.talking) { const a = p.talking === 'angry' ? 1 : 0.4; S.sR.rotation.set(-0.9 - Math.abs(Math.sin(this.t * 6 + p.idx)) * a, 0, -0.25); S.eR.rotation.set(-0.9, 0, 0); S.sL.rotation.set(-0.5 - Math.abs(Math.sin(this.t * 5)) * a * 0.8, 0, 0.25); S.eL.rotation.set(-0.8, 0, 0); }
+    if (p.state === 'sit') { S.pelvis.position.y = 0.66; S.hL.rotation.set(-1.5, 0, 0.05); S.hR.rotation.set(-1.5, 0, -0.05); S.kL.rotation.set(1.5, 0, 0); S.kR.rotation.set(1.5, 0, 0); S.torso.rotation.set(-0.12, 0, 0); S.sL.rotation.set(-0.5, 0, 0.1); S.sR.rotation.set(-0.5, 0, -0.1); S.eL.rotation.set(-0.9, 0, 0); S.eR.rotation.set(-0.9, 0, 0); }
+    if (p.phone && (p.state === 'idle' || p.state === 'sit')) { S.sR.rotation.set(-1.0, 0, -0.35); S.eR.rotation.set(-1.7, 0, 0); S.head.rotation.x = 0.35; }
     if (p.state === 'idle' && p.kneel) { S.pelvis.position.y = 0.52; S.hR.rotation.set(0.1, 0, 0); S.kR.rotation.set(1.5, 0, 0); S.hL.rotation.set(-1.45, 0, 0); S.kL.rotation.set(1.45, 0, 0); S.torso.rotation.set(0.45, 0, 0); S.sL.rotation.set(-1.0, 0, 0.1); S.sR.rotation.set(-1.0 + Math.sin(this.t * 3) * 0.15, 0, -0.1); S.eL.rotation.set(-0.3, 0, 0); S.eR.rotation.set(-0.3, 0, 0); }
     if (p.state === 'idle' && p.inspecting) { S.torso.rotation.set(0.55, 0, 0); S.head.rotation.x = 0.4; } // penché sur la carrosserie
     if (p.state === 'wait' && p.per.mood === 'écouteurs') { S.sL.rotation.set(-0.9, 0, 0.1); S.eL.rotation.set(-1.6, 0, 0); } // regarde son téléphone
@@ -392,6 +410,7 @@ export class Peds {
     const Z = _m.makeScale(0, 0, 0); this.im.hairL.setMatrixAt(p.idx, p.style?.long ? S.mHairL.matrixWorld : Z); this.im.skirt.setMatrixAt(p.idx, p.style?.skirt ? S.mSkirt.matrixWorld : Z); this.im.cap.setMatrixAt(p.idx, p.style?.cap ? S.mCap.matrixWorld : Z);
     put('thigh', p.idx * 2, S.mThL); put('thigh', p.idx * 2 + 1, S.mThR); put('shin', p.idx * 2, S.mShL); put('shin', p.idx * 2 + 1, S.mShR);
     p.anchor.mesh.position.set(p.pos.x, p.pos.y + 1.2, p.pos.z);
+    if (p.dog) this.updateDog(p);
   }
   getUp(p) { // choc léger : il se relève, boite, se plaint
     const t = p.rag.segs[0].body.translation(); this.removeRag(p);
@@ -459,6 +478,19 @@ export class Peds {
       };
     }
     if (left2 <= 0) onDone();
+  }
+  updateDog(p) {
+    const d = p.dog, f = new THREE.Vector3(Math.sin(p.yaw), 0, Math.cos(p.yaw)), sd = new THREE.Vector3(-f.z, 0, f.x);
+    const tgt = p.pos.clone().addScaledVector(f, p.curSpeed > 0.1 ? 1.1 : 0.7).addScaledVector(sd, 0.55);
+    const to = tgt.sub(d.pos); to.y = 0; const dist = to.length(), dt = 1 / 60;
+    if (dist > 0.05) { const sp = Math.min(dist * 3, 5); to.normalize(); const nx = d.pos.x + to.x * sp * dt, nz = d.pos.z + to.z * sp * dt; if (this.walkable(nx, nz)) { d.pos.x = nx; d.pos.z = nz; } d.yaw += (Math.atan2(to.x, to.z) - d.yaw + Math.PI * 3) % (Math.PI * 2) - Math.PI > 0 ? 0.08 : -0.08; d.yaw = Math.atan2(to.x, to.z) * 0.15 + d.yaw * 0.85; d.phase += sp * dt * 9; }
+    d.pos.y = p.pos.y + Math.abs(Math.sin(d.phase)) * 0.04;
+    _q.setFromAxisAngle(_v.set(0, 1, 0), d.yaw); this.dogMesh.setMatrixAt(p.idx, _m.compose(d.pos, _q, _v2.set(1, 1, 1))); this.dogMesh.instanceMatrix.needsUpdate = true;
+    // laisse : de la main gauche au collier
+    const a = this.leash.geometry.attributes.position, hand = new THREE.Vector3().setFromMatrixPosition(this.S.mFL.matrixWorld), collar = d.pos.clone().add(new THREE.Vector3(Math.sin(d.yaw) * 0.3, 0.46, Math.cos(d.yaw) * 0.3));
+    a.setXYZ(p.idx * 2, hand.x, hand.y - 0.12, hand.z); a.setXYZ(p.idx * 2 + 1, collar.x, collar.y, collar.z); a.needsUpdate = true;
+    // aboie après une voiture rapide qui passe près
+    if (Math.random() < 0.01 && this.cars.some(c => c.curPos.distanceTo(d.pos) < 9 && Math.abs(c.speed) > 8)) this.sayFn({ mesh: { position: d.pos.clone().setY(1.0), parent: true } }, 'Chien : Wouf ! Wouf !');
   }
   removeRag(p) { const r = p.rag; if (!r) return; for (const s of r.segs) { this.world.removeRigidBody(s.body); this.scene.remove(s.mesh); const i = this.dyn.indexOf(s); if (i >= 0) this.dyn.splice(i, 1); } this.rags.splice(this.rags.indexOf(r), 1); p.rag = null; }
   clear() { for (const p of this.list) { if (!p.alive) continue; if (p.rag) this.removeRag(p); p.alive = false; this.hide(p); } }

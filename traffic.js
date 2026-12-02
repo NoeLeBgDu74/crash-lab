@@ -40,6 +40,7 @@ const LINES = {
     distrait: ["Oh ! Pardon, je regardais pas…"], prudent: ["Je vais pas plus vite, c'est limité à 50 !"], âgé: ["Pas la peine de klaxonner, jeune homme !"],
   },
   yieldEm: ['Une ambulance, je me range.', 'Pin-pon… je me pousse.', 'Les secours passent.'],
+  jaywalk: ['Ho ! C\'est vert pour moi !', 'Le passage piéton, c\'est pas pour les chiens !', 'Traversez au feu !'],
   phone: ['…oui, oui, je conduis là…', '(regarde son téléphone)', '…attends, je te mets sur haut-parleur…'],
 };
 
@@ -304,6 +305,7 @@ class Brain {
     { const dec = 3.2 + this.p.aggr * 1.3, va = Math.max(0, A.vAhead); // freinage « humain » confortable (2,9 à 4,5 m/s²)
       if (A.gap < 80) vt = Math.min(vt, Math.sqrt(va * va + 2 * dec * Math.max(0, A.gap - 2 - va * 0.4))); }
     if (A.gap < 2.2) vt = 0;
+    if (A.who && A.who.per && !this.redAhead && A.gap < 22 && v > 3 && (this.jayCd = (this.jayCd || 0) - dt) < 0) { this.jayCd = 15; this.honk(this.p.aggr > 0.4); if (this.p.aggr > 0.3) this.say(LINES.jaywalk); }
     // le joueur grille le rouge devant moi : coup de frein + klaxon
     if (!this.redAhead && A.who === P && A.gap < 18 && P.speed > 6 && Math.abs(P.body.linvel().x * fw.x + P.body.linvel().z * fw.z) < 3 && this.redRunCd < 0) { this.redRunCd = 8; this.honk(true); this.say(LINES.redRun); this.anger += 0.3; }
     if (this.em && A.gap < 14 && A.vAhead < 1.5) { this.offset = -3.4; this.offsetT = Math.max(this.offsetT, 3); }
