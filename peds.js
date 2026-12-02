@@ -27,6 +27,8 @@ const L = {
   help: ['Ça va là-dedans ?!', 'Ne bougez pas, j’appelle le 112 !', 'Il faut l’aider !'],
   hitScream: ['AAAH !!', 'Oh non !! Il l’a renversé !!', 'Appelez une ambulance !!'],
   flee: ['Il prend la fuite !!', 'Revenez !! Il a renversé quelqu’un !', 'Notez la plaque !!'],
+  chatA: ['Tu as vu le match hier ?', 'Il fait froid aujourd\u2019hui…', 'On mange où ce midi ?', 'Mon chef m\u2019a encore fait le coup…', 'T\u2019as des nouvelles de Julie ?', 'J\u2019ai trouvé un appart !', 'Ils refont encore la route, là-bas.'],
+  chatB: ['Ouais, quel match !', 'Grave, je me gèle.', 'Une pizza ?', 'Sérieux ? Encore ?', 'Elle va bien, elle a déménagé.', 'Trop bien, c\u2019est où ?', 'Toujours des travaux…'],
   hurt: ['Aïe… ma jambe…', 'Vous êtes malade ?!', 'Ça va… ça va… j\u2019ai mal…', 'Vous m\u2019avez pas vu ?!'],
   inspect: ['Regardez-moi ça…', 'Mon pare-chocs…', 'Elle était toute neuve en plus !', 'Bon… c\u2019est pas si grave.', 'Oh non, la carrosserie…'],
   talkCalm: ['Vous allez bien ? On fait un constat à l\u2019amiable ?', 'J\u2019ai le formulaire dans la boîte à gants.', 'Vous avez votre attestation d\u2019assurance ?'],
@@ -42,7 +44,7 @@ export class Peds {
     Object.assign(this, o); this.list = []; this.rags = []; this.t = 0;
     const mat = () => new THREE.MeshStandardMaterial({ roughness: 0.85 });
     const parts = {
-      hairL: [new THREE.BoxGeometry(0.2, 0.3, 0.07), 1], skirt: [new THREE.CylinderGeometry(0.17, 0.28, 0.42, 12), 1], cap: [new THREE.CylinderGeometry(0.118, 0.118, 0.06, 12), 1],
+      umb: [mergeGeometries([new THREE.ConeGeometry(0.55, 0.28, 10, 1, true).translate(0, 0.62, 0), new THREE.CylinderGeometry(0.012, 0.012, 0.75, 4).translate(0, 0.25, 0)]), 1], bag: [new THREE.BoxGeometry(0.26, 0.3, 0.12), 1], hairL: [new THREE.BoxGeometry(0.2, 0.3, 0.07), 1], skirt: [new THREE.CylinderGeometry(0.17, 0.28, 0.42, 12), 1], cap: [new THREE.CylinderGeometry(0.118, 0.118, 0.06, 12), 1],
       head: [new THREE.SphereGeometry(0.105, 12, 10).scale(0.9, 1.1, 1), 1], hair: [new THREE.SphereGeometry(0.112, 12, 8, 0, Math.PI * 2, 0, 1.25), 1],
       torso: [new THREE.CapsuleGeometry(0.16, 0.3, 4, 10).scale(1.15, 1, 0.72), 1], hips: [new THREE.BoxGeometry(0.34, 0.18, 0.22), 1],
       thigh: [new THREE.CapsuleGeometry(0.075, 0.3, 4, 8), 2], shin: [new THREE.CapsuleGeometry(0.06, 0.32, 4, 8), 2],
@@ -57,17 +59,17 @@ export class Peds {
     this.leash.frustumCulled = false; this.scene.add(this.leash);
     this.im = {};
     for (const [k, [g, mult]] of Object.entries(parts)) {
-      const m = new THREE.InstancedMesh(g, mat(), N * mult); m.castShadow = true; m.frustumCulled = false; m.count = N * mult;
+      const m = new THREE.InstancedMesh(g, mat(), N * mult); if (k === 'umb') m.material.side = THREE.DoubleSide; m.castShadow = true; m.frustumCulled = false; m.count = N * mult;
       for (let i = 0; i < N * mult; i++) { m.setMatrixAt(i, _m.makeScale(0, 0, 0)); m.setColorAt(i, new THREE.Color(0xffffff)); }
       this.scene.add(m); this.im[k] = m;
     }
     // squelette modèle (calcul des matrices de chaque membre)
     const o3 = () => new THREE.Object3D();
     const S = this.S = { root: o3(), pelvis: o3(), torso: o3(), head: o3(), sL: o3(), sR: o3(), eL: o3(), eR: o3(), hL: o3(), hR: o3(), kL: o3(), kR: o3(),
-      mTorso: o3(), mHead: o3(), mHair: o3(), mHips: o3(), mUL: o3(), mUR: o3(), mFL: o3(), mFR: o3(), mThL: o3(), mThR: o3(), mShL: o3(), mShR: o3(), mHairL: o3(), mSkirt: o3(), mCap: o3() };
+      mTorso: o3(), mHead: o3(), mHair: o3(), mHips: o3(), mUL: o3(), mUR: o3(), mFL: o3(), mFR: o3(), mThL: o3(), mThR: o3(), mShL: o3(), mShR: o3(), mHairL: o3(), mSkirt: o3(), mCap: o3(), mBag: o3(), mUmb: o3() };
     S.root.add(S.pelvis); S.pelvis.position.y = 0.95; S.pelvis.add(S.torso, S.hL, S.hR, S.mHips);
     S.torso.position.y = 0.06; S.torso.add(S.mTorso, S.head, S.sL, S.sR); S.mTorso.position.y = 0.27;
-    S.head.add(S.mHairL, S.mCap); S.mHairL.position.set(0, 0.06, -0.085); S.mCap.position.set(0, 0.2, 0.01); S.pelvis.add(S.mSkirt); S.mSkirt.position.y = -0.17;
+    S.head.add(S.mHairL, S.mCap); S.eR.add(S.mBag); S.mBag.position.y = -0.42; S.eR.add(S.mUmb); S.mUmb.position.y = -0.27; S.mHairL.position.set(0, 0.06, -0.085); S.mCap.position.set(0, 0.2, 0.01); S.pelvis.add(S.mSkirt); S.mSkirt.position.y = -0.17;
     S.head.position.y = 0.56; S.head.add(S.mHead, S.mHair); S.mHead.position.y = 0.11; S.mHair.position.set(0, 0.14, -0.01);
     for (const [s, e, mu, mf, x] of [[S.sL, S.eL, S.mUL, S.mFL, 0.22], [S.sR, S.eR, S.mUR, S.mFR, -0.22]]) { s.position.set(x, 0.48, 0); s.add(mu, e); mu.position.y = -0.15; e.position.y = -0.3; e.add(mf); mf.position.y = -0.13; }
     for (const [h, k, mt, ms, x] of [[S.hL, S.kL, S.mThL, S.mShL, 0.1], [S.hR, S.kR, S.mThR, S.mShR, -0.1]]) { h.position.set(x, -0.02, 0); h.add(mt, k); mt.position.y = -0.22; k.position.y = -0.45; k.add(ms); ms.position.y = -0.22; }
@@ -117,10 +119,10 @@ export class Peds {
     const c = new THREE.Color(), set = (k, i, col) => this.im[k].setColorAt(i, c.set(col));
     const skin = pick(SKIN), jog = p.per.mood === 'joggeur', shirt = jog ? pick([0xff5a1f, 0x1fd0ff, 0xc6ff3a, 0xff2d7a]) : pick(SHIRT), pants = jog ? 0x222222 : pick(PANTS), hair = p.per.mood === 'âgé' ? 0xb8b8b8 : pick(HAIR);
     // tenue : cheveux longs, jupe, casquette
-    p.style = { long: Math.random() < 0.4, skirt: !jog && !p.crew && Math.random() < 0.22, cap: !p.crew && Math.random() < (jog ? 0.5 : 0.15) };
+    p.style = { umb: !p.crew && Math.random() < 0.6, bag: !jog && !p.crew && Math.random() < 0.25, long: Math.random() < 0.4, skirt: !jog && !p.crew && Math.random() < 0.22, cap: !p.crew && Math.random() < (jog ? 0.5 : 0.15) };
     const skirtCol = pick([0x2b2b44, 0x7a1f3a, 0x3a5a7a, 0x1b1b1b, 0x8a6a3a]);
     set('head', p.idx, skin); set('hair', p.idx, hair); set('hairL', p.idx, hair); set('torso', p.idx, shirt); set('hips', p.idx, p.style.skirt ? skirtCol : pants);
-    set('skirt', p.idx, skirtCol); set('cap', p.idx, pick([0x1b1b1b, 0xb0352e, 0x2b4c7e, 0xe8e8e8]));
+    set('skirt', p.idx, skirtCol); set('umb', p.idx, pick([0x1b1b1b, 0x2b4c7e, 0xb0352e, 0x2d6a4f, 0xd8c8a0, 0x6b3fa0])); set('bag', p.idx, pick([0xe8e0d0, 0x2d6a4f, 0xb0352e, 0x1f7ab8, 0xf2c21a])); set('cap', p.idx, pick([0x1b1b1b, 0xb0352e, 0x2b4c7e, 0xe8e8e8]));
     for (const s of [0, 1]) { set('thigh', p.idx * 2 + s, p.style.skirt ? skin : pants); set('shin', p.idx * 2 + s, p.style.skirt || jog ? skin : pants); set('uarm', p.idx * 2 + s, jog ? skin : shirt); set('farm', p.idx * 2 + s, skin); }
     for (const m of Object.values(this.im)) m.instanceColor.needsUpdate = true;
     p.colors = { skin, shirt, pants };
@@ -202,6 +204,7 @@ export class Peds {
       else q.pending = { state: 'watch', at: Math.random() < 0.35 ? p.pos.clone() : this.sidewalkNear(p.pos, q.pos), t: 40, help: true };
     }
     if (car === P) this.hitRun = { pos: p.pos.clone(), t: 0 };
+    if (this.onAccident) this.onAccident(p.pos.clone());
     // un PNJ automobiliste qui renverse quelqu'un s'arrête, choqué
     if (car.ai) { car.ai.mode = 'stopped'; car.ai.modeT = 0; car.ai.say(['Oh non… oh non non non…', 'Il a surgi de nulle part !', 'Appelez une ambulance !!'], true); }
   }
@@ -220,6 +223,7 @@ export class Peds {
     for (const p of this.list) {
       if (!p.alive) continue;
       const d = p.pos.distanceTo(P.curPos);
+      if (p.driverOf && !this.cars.includes(p.driverOf)) { p.alive = false; this.hide(p); continue; } // son véhicule a disparu
       if (d > 170 && !p.driverOf) { if (p.state === 'down') this.removeRag(p); p.alive = false; this.hide(p); continue; }
       if (p.state === 'down') { p.downT += dt; if (p.rag && !p.severe && p.downT > 3.5) this.getUp(p); continue; }
       p.sayCd -= dt; p.stT += dt; if (p.lookT > 0) p.lookT -= dt; else p.look = null;
@@ -270,7 +274,7 @@ export class Peds {
       p.from = L0.from; p.to = L0.to;
     } else if (p.state === 'follow') p.state = 'walk';
     // de temps en temps, un couple s'arrête pour discuter
-    if (p.mate && p.mate.alive && p.state === 'walk' && p.pos.y > 0.1 && Math.random() < dt / 45) { p.state = 'idle'; p.stT = 0; p.chatting = true; p.talking = 'calm'; p.idleT = 6 + Math.random() * 6; p.after = () => { p.chatting = false; p.talking = null; p.state = 'walk'; }; }
+    if (p.mate && p.mate.alive && p.state === 'walk' && p.pos.y > 0.1 && Math.random() < dt / 45) { const k = Math.floor(Math.random() * L.chatA.length); this.say(p, L.chatA[k], true); setTimeout(() => { if (p.mate?.alive) this.say(p.mate, L.chatB[k], true); }, 2400); p.state = 'idle'; p.stT = 0; p.chatting = true; p.talking = 'calm'; p.idleT = 6 + Math.random() * 6; p.after = () => { p.chatting = false; p.talking = null; p.state = 'walk'; }; }
     if (p.driverOf && (p.state === 'walk' || p.state === 'cross' || p.state === 'wait')) p.backFn(); // après une esquive : retourne à sa voiture
     if (p.state === 'walk' && p.relink) { p.relink = false; this.reattach(p); }
     if (p.state === 'walk' && (p.needSidewalk || p.pos.y < 0.05)) { // sur la chaussée : remonte sur le trottoir le plus proche
@@ -319,7 +323,7 @@ export class Peds {
       if (dist < 0.5 || p.stT > 20) { sp = 0; p.state = 'idle'; p.stT = 0; const f = p.onArrive; p.onArrive = null; f?.(); }
     } else if (p.state === 'sit' || (p.state === 'idle' && p.seat)) {
       sp = 0; if (p.stT > (p.sitT || 40)) { if (p.seat) p.seat.busy = null; p.seat = null; p.phone = false; p.state = 'walk'; p.stT = 0; p.relink = true; }
-    } else if (p.state === 'idle') { sp = 0; if (p.idleT !== undefined && p.stT > p.idleT) { const f = p.after; p.after = null; p.idleT = undefined; f?.(); } }
+    } else if (p.state === 'idle') { sp = 0; if (p.waitFor && p.waitFor()) { p.waitFor = null; p.phone = false; p.backFn(); } if (p.idleT !== undefined && p.stT > p.idleT) { const f = p.after; p.after = null; p.idleT = undefined; f?.(); } }
     if (dir && sp > 0) {
       // évite les autres piétons
       for (const q of this.list) { if (q === p || !q.alive || q.state === 'down') continue; _v.copy(p.pos).sub(q.pos); const dq = _v.length(); if (dq < 0.7 && dq > 0.01) dir.addScaledVector(_v.normalize(), 0.6 * (0.7 - dq)); }
@@ -336,6 +340,7 @@ export class Peds {
       }
       dir.y = 0; dir.normalize();
       if (p.hurtT > 0 && sp < 3) sp *= 0.45; // il boite
+      const wet = this.wet?.() || 0; if (wet > 0.3 && !p.style?.umb && !p.crew && !p.driverOf && sp > 0 && sp < 2.5) { sp *= 1.7; if (p.sayCd <= 0 && Math.random() < 0.002) this.say(p, ['Il pleut des cordes !', 'J\u2019ai pas de parapluie…', 'Quel temps de chien !']); }
       this.step(p, dir.x * sp * dt, dir.z * sp * dt);
       const yaw = Math.atan2(dir.x, dir.z); let dy = yaw - p.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.yaw += dy * Math.min(1, dt * 10);
     }
@@ -396,6 +401,7 @@ export class Peds {
     if (p.state === 'angry') { S.sR.rotation.set(-2.8 + Math.sin(this.t * 18) * 0.25, 0, -0.3); S.eR.rotation.set(-0.5, 0, 0); }
     if ((p.state === 'idle' || p.state === 'follow') && p.talking) { const a = p.talking === 'angry' ? 1 : 0.4; S.sR.rotation.set(-0.9 - Math.abs(Math.sin(this.t * 6 + p.idx)) * a, 0, -0.25); S.eR.rotation.set(-0.9, 0, 0); S.sL.rotation.set(-0.5 - Math.abs(Math.sin(this.t * 5)) * a * 0.8, 0, 0.25); S.eL.rotation.set(-0.8, 0, 0); }
     if (p.state === 'sit') { S.pelvis.position.y = 0.66; S.hL.rotation.set(-1.5, 0, 0.05); S.hR.rotation.set(-1.5, 0, -0.05); S.kL.rotation.set(1.5, 0, 0); S.kR.rotation.set(1.5, 0, 0); S.torso.rotation.set(-0.12, 0, 0); S.sL.rotation.set(-0.5, 0, 0.1); S.sR.rotation.set(-0.5, 0, -0.1); S.eL.rotation.set(-0.9, 0, 0); S.eR.rotation.set(-0.9, 0, 0); }
+    if ((this.wet?.() || 0) > 0.3 && p.style?.umb && !p.kneel && p.state !== 'angry') { S.sR.rotation.set(-0.7, 0, -0.1); S.eR.rotation.set(-1.4, 0, 0); } // main à hauteur de poitrine
     if (p.phone && (p.state === 'idle' || p.state === 'sit')) { S.sR.rotation.set(-1.0, 0, -0.35); S.eR.rotation.set(-1.7, 0, 0); S.head.rotation.x = 0.35; }
     if (p.state === 'idle' && p.kneel) { S.pelvis.position.y = 0.52; S.hR.rotation.set(0.1, 0, 0); S.kR.rotation.set(1.5, 0, 0); S.hL.rotation.set(-1.45, 0, 0); S.kL.rotation.set(1.45, 0, 0); S.torso.rotation.set(0.45, 0, 0); S.sL.rotation.set(-1.0, 0, 0.1); S.sR.rotation.set(-1.0 + Math.sin(this.t * 3) * 0.15, 0, -0.1); S.eL.rotation.set(-0.3, 0, 0); S.eR.rotation.set(-0.3, 0, 0); }
     if (p.state === 'idle' && p.inspecting) { S.torso.rotation.set(0.55, 0, 0); S.head.rotation.x = 0.4; } // penché sur la carrosserie
@@ -407,7 +413,7 @@ export class Peds {
     const put = (k, i, o) => this.im[k].setMatrixAt(i, o.matrixWorld);
     put('torso', p.idx, S.mTorso); put('head', p.idx, S.mHead); put('hair', p.idx, S.mHair); put('hips', p.idx, S.pelvis);
     put('uarm', p.idx * 2, S.mUL); put('uarm', p.idx * 2 + 1, S.mUR); put('farm', p.idx * 2, S.mFL); put('farm', p.idx * 2 + 1, S.mFR);
-    const Z = _m.makeScale(0, 0, 0); this.im.hairL.setMatrixAt(p.idx, p.style?.long ? S.mHairL.matrixWorld : Z); this.im.skirt.setMatrixAt(p.idx, p.style?.skirt ? S.mSkirt.matrixWorld : Z); this.im.cap.setMatrixAt(p.idx, p.style?.cap ? S.mCap.matrixWorld : Z);
+    const Z = _m.makeScale(0, 0, 0); this.im.hairL.setMatrixAt(p.idx, p.style?.long ? S.mHairL.matrixWorld : Z); this.im.skirt.setMatrixAt(p.idx, p.style?.skirt ? S.mSkirt.matrixWorld : Z); this.im.cap.setMatrixAt(p.idx, p.style?.cap ? S.mCap.matrixWorld : Z); const umb = (this.wet?.() || 0) > 0.3 && p.style?.umb && !p.kneel && p.state !== 'angry'; if (umb) { const hp = new THREE.Vector3().setFromMatrixPosition(S.mFR.matrixWorld); hp.y -= 0.12; this.im.umb.setMatrixAt(p.idx, _m.compose(hp, _q.setFromAxisAngle(_v2.set(0, 1, 0), p.yaw), _v.set(p.scale, p.scale, p.scale))); } else this.im.umb.setMatrixAt(p.idx, Z); // parapluie toujours vertical this.im.bag.setMatrixAt(p.idx, p.style?.bag && !p.phone && !umb ? S.mBag.matrixWorld : Z);
     put('thigh', p.idx * 2, S.mThL); put('thigh', p.idx * 2 + 1, S.mThR); put('shin', p.idx * 2, S.mShL); put('shin', p.idx * 2 + 1, S.mShR);
     p.anchor.mesh.position.set(p.pos.x, p.pos.y + 1.2, p.pos.z);
     if (p.dog) this.updateDog(p);
@@ -491,6 +497,30 @@ export class Peds {
     a.setXYZ(p.idx * 2, hand.x, hand.y - 0.12, hand.z); a.setXYZ(p.idx * 2 + 1, collar.x, collar.y, collar.z); a.needsUpdate = true;
     // aboie après une voiture rapide qui passe près
     if (Math.random() < 0.01 && this.cars.some(c => c.curPos.distanceTo(d.pos) < 9 && Math.abs(c.speed) > 8)) this.sayFn({ mesh: { position: d.pos.clone().setY(1.0), parent: true } }, 'Chien : Wouf ! Wouf !');
+  }
+  spawnDelivery(car, brain) {
+    const free = this.list.findIndex(p => !p.alive); const idx = free >= 0 ? free : this.list.length; if (idx >= N) return;
+    const fw = new THREE.Vector3(0, 0, 1).applyQuaternion(car.curQuat).setY(0).normalize(), right = new THREE.Vector3(-fw.z, 0, fw.x);
+    const door = car.curPos.clone().addScaledVector(right, 0.9 * car.k[0] + 0.5).setY(0.01);
+    const p = { idx, alive: true, per: PERS[0], pos: door.clone(), yaw: 0, speed: 1.3, phase: 0, state: 'idle', stT: 0, look: null, sayCd: 0, react: -1, scale: 1, driverOf: car, delivery: true,
+      anchor: { mesh: { position: new THREE.Vector3(), parent: true } } };
+    this.list[idx] = p; this.colorize(p); p.style.bag = true; p.door = door;
+    p.backFn = () => { p.state = 'goto'; p.target = door; p.onArrive = () => { p.alive = false; this.hide(p); }; };
+    const spot = this.sidewalkNear(car.curPos.clone().addScaledVector(fw, 2), door).addScaledVector(right, 0.8);
+    p.idleT = 1; p.after = () => { p.state = 'goto'; p.target = spot; p.onArrive = () => { p.phone = Math.random() < 0.5; p.idleT = 1e9; this.say(p, ['Un colis pour le 12…', 'Personne n\u2019ouvre…', 'Signature, s\u2019il vous plaît !'], true); }; };
+    p.waitFor = () => brain.mode !== 'double';
+  }
+  // conducteur serviable : se gare, va voir si tout le monde va bien, revient
+  spawnSamaritan(car, brain, at) {
+    const free = this.list.findIndex(p => !p.alive); const idx = free >= 0 ? free : this.list.length; if (idx >= N) { brain.modeT = 999; return; }
+    const fw = new THREE.Vector3(0, 0, 1).applyQuaternion(car.curQuat).setY(0).normalize(), left = new THREE.Vector3(fw.z, 0, -fw.x);
+    const door = car.curPos.clone().addScaledVector(left, 0.9 * car.k[0] + 0.55).setY(0.01);
+    const p = { idx, alive: true, per: PERS[0], pos: door.clone(), yaw: 0, speed: 1.5, phase: 0, state: 'idle', stT: 0, look: null, sayCd: 0, react: -1, scale: 1, driverOf: car,
+      anchor: { mesh: { position: new THREE.Vector3(), parent: true } } };
+    this.list[idx] = p; this.colorize(p); car.driver.pelvis.visible = false; brain.driverOut = p; p.door = door;
+    p.backFn = () => { p.talking = null; p.state = 'goto'; p.target = door; p.onArrive = () => { p.alive = false; this.hide(p); car.driver.pelvis.visible = true; brain.driverOut = null; brain.modeT = 999; }; };
+    const tgt = at.clone().add(new THREE.Vector3(1.6, 0, 1.2)); tgt.y = 0.01;
+    p.idleT = 0.8; p.after = () => { p.state = 'goto'; p.target = tgt; p.gotoSpeed = 2.2; p.onArrive = () => { p.look = at.clone(); p.lookT = 20; p.talking = 'calm'; this.say(p, L.help, true); p.idleT = 12; p.after = () => p.backFn(); }; };
   }
   removeRag(p) { const r = p.rag; if (!r) return; for (const s of r.segs) { this.world.removeRigidBody(s.body); this.scene.remove(s.mesh); const i = this.dyn.indexOf(s); if (i >= 0) this.dyn.splice(i, 1); } this.rags.splice(this.rags.indexOf(r), 1); p.rag = null; }
   clear() { for (const p of this.list) { if (!p.alive) continue; if (p.rag) this.removeRag(p); p.alive = false; this.hide(p); } }

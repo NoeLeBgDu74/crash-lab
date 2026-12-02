@@ -55,12 +55,17 @@ function mats() {
 }
 
 // ---------- géométrie utilitaire ----------
+// tout le décor fixe de la ville sur UN seul corps rigide (2 400 corps → 1) : la physique reste rapide
+let FIXED = null;
+function pose(x, y, z, ry = 0) { return { x, y, z, q: new THREE.Quaternion().setFromAxisAngle(ctx.UP, ry) }; }
+function col(desc, p) { FIXED ||= ctx.world.createRigidBody(ctx.R.RigidBodyDesc.fixed()); desc.setTranslation(p.x, p.y, p.z); desc.setRotation(p.q); return ctx.world.createCollider(desc, FIXED); }
+
 function box(sx, sy, sz, x, y, z, mat, ry = 0, collide = true, cast = true) {
   const g = new THREE.BoxGeometry(sx, sy, sz); if (ry) g.rotateY(ry); g.translate(x, y, z);
   ctx.addStatic(g, mat, cast);
   if (collide) {
-    const b = ctx.world.createRigidBody(ctx.R.RigidBodyDesc.fixed().setTranslation(x, y, z).setRotation(new THREE.Quaternion().setFromAxisAngle(ctx.UP, ry)));
-    ctx.world.createCollider(ctx.R.ColliderDesc.cuboid(sx / 2, sy / 2, sz / 2).setFriction(0.8), b);
+    const b = pose(x, y, z, ry);
+    col(ctx.R.ColliderDesc.cuboid(sx / 2, sy / 2, sz / 2).setFriction(0.8), b);
   }
 }
 function flat(sx, sz, x, z, mat, y = 0.012, ry = 0, uv = null) {
@@ -73,8 +78,8 @@ function scaledBox(sx, sy, sz, x, y, z, mat, ry, us, vs) { // boîte avec UV ré
   // faces : +x,-x (largeur = sz), +y,-y, +z,-z (largeur = sx)
   for (let f = 0; f < 6; f++) { const wdt = f < 2 ? sz : f < 4 ? sx : sx, hgt = f < 2 || f > 3 ? sy : sz; for (let k = 0; k < 4; k++) { const i = f * 4 + k; a.setXY(i, a.getX(i) * wdt / us, a.getY(i) * hgt / vs); } }
   if (ry) g.rotateY(ry); g.translate(x, y, z); ctx.addStatic(g, mat, true);
-  const b = ctx.world.createRigidBody(ctx.R.RigidBodyDesc.fixed().setTranslation(x, y, z).setRotation(new THREE.Quaternion().setFromAxisAngle(ctx.UP, ry || 0)));
-  ctx.world.createCollider(ctx.R.ColliderDesc.cuboid(sx / 2, sy / 2, sz / 2), b);
+  const b = pose(x, y, z, ry || 0);
+  col(ctx.R.ColliderDesc.cuboid(sx / 2, sy / 2, sz / 2), b);
 }
 function gable(w, l, h, x, y, z, ry, mat) { // toit à deux pans (prisme)
   const sh = new THREE.Shape(); sh.moveTo(-w / 2 - 0.4, 0); sh.lineTo(w / 2 + 0.4, 0); sh.lineTo(0, h); sh.lineTo(-w / 2 - 0.4, 0);
@@ -128,14 +133,14 @@ function bareTree(x, z, s = 1, leaves = 0) {
   };
   branch(new THREE.Vector3(x, 0, z), new THREE.Vector3(rr(-0.05, 0.05), 1, rr(-0.05, 0.05)).normalize(), 3.4 * s, 0.28 * s, 3);
   for (const g of parts) ctx.addStatic(g, ctx.TM.bark, true);
-  const b = ctx.world.createRigidBody(ctx.R.RigidBodyDesc.fixed().setTranslation(x, 1.6 * s, z));
-  ctx.world.createCollider(ctx.R.ColliderDesc.cylinder(1.6 * s, 0.25 * s), b);
+  const b = pose(x, 1.6 * s, z);
+  col(ctx.R.ColliderDesc.cylinder(1.6 * s, 0.25 * s), b);
 }
 function pineTree(x, z, s = 1) {
   addObst(x, z, 0.3 * s);
   ctx.addStatic(new THREE.CylinderGeometry(0.15 * s, 0.22 * s, 2 * s, 6).translate(x, s, z), ctx.TM.bark, true);
   for (let k = 0; k < 3; k++) ctx.addStatic(new THREE.ConeGeometry((2.2 - k * 0.55) * s, 2.6 * s, 7).translate(x, (2.2 + k * 1.5) * s, z), ctx.TM.pine, true);
-  const b = ctx.world.createRigidBody(ctx.R.RigidBodyDesc.fixed().setTranslation(x, s, z)); ctx.world.createCollider(ctx.R.ColliderDesc.cylinder(s, 0.22 * s), b);
+  const b = pose(x, s, z); col(ctx.R.ColliderDesc.cylinder(s, 0.22 * s), b);
 }
 
 // ---------- bâtiments ----------
@@ -179,7 +184,7 @@ function signalHead(pos, facing, M, tall = 3.2) { // poteau + tête 3 feux tourn
   ctx.addStatic(new THREE.CylinderGeometry(0.07, 0.09, tall, 8).translate(pos.x, tall / 2, pos.z), M.metal, true);
   const yaw = Math.atan2(-facing.x, -facing.z);
   ctx.addStatic(new THREE.BoxGeometry(0.34, 0.95, 0.24).rotateY(yaw).translate(pos.x, tall + 0.1, pos.z), M.dark, true);
-  const b = ctx.world.createRigidBody(ctx.R.RigidBodyDesc.fixed().setTranslation(pos.x, tall / 2, pos.z)); ctx.world.createCollider(ctx.R.ColliderDesc.cylinder(tall / 2, 0.09), b);
+  const b = pose(pos.x, tall / 2, pos.z); col(ctx.R.ColliderDesc.cylinder(tall / 2, 0.09), b);
   const i0 = addLampInstances(3), f = facing.clone().multiplyScalar(-0.13);
   const pts = [0.3, 0, -0.3].map(dy => new THREE.Vector3(pos.x + f.x, tall + 0.1 + dy, pos.z + f.z));
   return { i0, pts };
@@ -211,7 +216,7 @@ function buildWorks(M) {
   // tranchée + gravier + engins côté voie fermée et accotement
   flat(3.2, ze - zs - 4, lx - 0.2, (zs + ze) / 2, M.gravel, 0.02);
   const pile = new THREE.ConeGeometry(2.2, 1.6, 9).translate(x - 8, 0.8, zs + 12); ctx.addStatic(pile, M.gravel, true);
-  { const bb = ctx.world.createRigidBody(ctx.R.RigidBodyDesc.fixed().setTranslation(x - 8, 0.6, zs + 12)); ctx.world.createCollider(ctx.R.ColliderDesc.cone(0.8, 2.2), bb); }
+  { const bb = pose(x - 8, 0.6, zs + 12); col(ctx.R.ColliderDesc.cone(0.8, 2.2), bb); }
   // bennes jaunes
   for (const [bx, bz] of [[x - 7.5, zs + 22], [x - 8, zs + 30]]) { box(2.4, 1.5, 4.2, bx, 0.75, bz, M.yellow); box(2.5, 0.15, 4.3, bx, 1.55, bz, M.yellow, 0, false); }
   // pelleteuse (chenilles, tourelle, cabine, flèche, bras, godet)
@@ -253,8 +258,8 @@ function excavator(x, z, ry, M) {
   const boom = add(new THREE.BoxGeometry(0.35, 0.45, 3.6), M.yellow, 0.5, 2.6, 2.0, -0.55);
   const arm = add(new THREE.BoxGeometry(0.28, 0.35, 2.6), M.yellow, 0.5, 2.7, 4.2, 0.9);
   add(new THREE.BoxGeometry(0.9, 0.6, 0.7), M.metal, 0.5, 1.4, 4.9);
-  const b = ctx.world.createRigidBody(ctx.R.RigidBodyDesc.fixed().setTranslation(x, 1.2, z).setRotation(new THREE.Quaternion().setFromAxisAngle(ctx.UP, ry)));
-  ctx.world.createCollider(ctx.R.ColliderDesc.cuboid(1.4, 1.2, 1.9), b);
+  const b = pose(x, 1.2, z, ry);
+  col(ctx.R.ColliderDesc.cuboid(1.4, 1.2, 1.9), b);
 }
 function dynThing(geoMeshes, half, mass, x, y, z, ry) {
   const q = new THREE.Quaternion().setFromAxisAngle(ctx.UP, ry);
@@ -305,7 +310,7 @@ export function buildTown(c) {
     const bx0 = xs[i] + hr, bx1 = xs[i + 1] - hr, bz0 = zs[j] + hr, bz1 = zs[j + 1] - hr, bw = bx1 - bx0, bl = bz1 - bz0, mx = (bx0 + bx1) / 2, mz = (bz0 + bz1) / 2;
     // trottoir surélevé (14 cm, collision 9 cm pour pouvoir monter dessus)
     { const g = new THREE.BoxGeometry(bw, 0.14, bl); const a = g.attributes.uv; for (let k = 0; k < a.count; k++) a.setXY(k, a.getX(k) * bw / 3, a.getY(k) * bl / 3); ctx.addStatic(g.translate(mx, 0.07, mz), M.walk, false); }
-    const b = ctx.world.createRigidBody(ctx.R.RigidBodyDesc.fixed().setTranslation(mx, 0.059, mz)); ctx.world.createCollider(ctx.R.ColliderDesc.roundCuboid(bw / 2 - 0.06, 0.001, bl / 2 - 0.06, 0.06).setFriction(0.9), b);
+    const b = pose(mx, 0.059, mz); col(ctx.R.ColliderDesc.roundCuboid(bw / 2 - 0.06, 0.001, bl / 2 - 0.06, 0.06).setFriction(0.9), b);
     const iw = bw - side * 2, il = bl - side * 2;
     const di = Math.abs(i + 0.5 - cx - 0.5), dj = Math.abs(j + 0.5 - cz - 0.5);
     let kind = 'house';
@@ -393,7 +398,7 @@ function streetLamp(x, z, s, M) {
   ctx.addStatic(new THREE.CylinderGeometry(0.06, 0.09, 6, 6).translate(x, 3, z), M.metal, true);
   ctx.addStatic(new THREE.BoxGeometry(1.2, 0.06, 0.08).translate(x - s * 0.55, 5.95, z), M.metal, false);
   ctx.addStatic(new THREE.BoxGeometry(0.45, 0.1, 0.22).translate(x - s * 1.1, 5.9, z), M.white, false);
-  const b = ctx.world.createRigidBody(ctx.R.RigidBodyDesc.fixed().setTranslation(x, 3, z)); ctx.world.createCollider(ctx.R.ColliderDesc.cylinder(3, 0.09), b);
+  const b = pose(x, 3, z); col(ctx.R.ColliderDesc.cylinder(3, 0.09), b);
 }
 
 // ---------- mise à jour des feux (couleurs des lampes, compte à rebours) ----------

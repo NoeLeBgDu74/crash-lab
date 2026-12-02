@@ -27,7 +27,8 @@ scene.fog = new THREE.Fog(0xbcc6cf, 110, 620); // brume de ville par temps gris
 renderer.toneMappingExposure = 0.9;
 const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.1, 680);
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
-scene.add(new THREE.HemisphereLight(0xdfeaff, 0x5a5040, 1.1));
+const hemi = new THREE.HemisphereLight(0xdfeaff, 0x5a5040, 1.1); scene.add(hemi);
+const weather = { rain: 0, target: Math.random() < 0.25 ? 1 : 0 }; // météo : 0 = sec, 1 = pluie
 const sun = new THREE.DirectionalLight(0xfff1dc, 2.4);
 sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 200 });
@@ -244,6 +245,11 @@ function initLoops() {
   const g2 = ac.createGain(); g2.gain.value = 0.35;
   SND.o1.connect(lp); SND.o2.connect(g2).connect(lp); lp.connect(eg).connect(ac.destination);
   SND.o1.start(); SND.o2.start(); SND.eng = eg; SND.lp = lp; SND.gear = 1;
+}
+function updateRainSound() {
+  if (!ac) return;
+  if (!SND.rain) { const b = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; const src = ac.createBufferSource(); src.buffer = b; src.loop = true; const f = ac.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 900; const g = ac.createGain(); g.gain.value = 0; src.connect(f).connect(g).connect(ac.destination); src.start(); SND.rain = g; }
+  SND.rain.gain.setTargetAtTime(weather.rain * 0.12, ac.currentTime, 0.3);
 }
 function updateLoops(car, dt) {
   if (!ac) return; initLoops();
@@ -809,7 +815,8 @@ class Car {
     if (this.gesture > 0) this.gesture -= dt;
     D.torso.rotation.set(D.torso.userData.rest + s.tp, 0, -s.tr);
     let look = s.hy;
-    if (this.ai && (this.ai.anger > 0.45 || this.ai.mode === 'stopped') && player) { // tourne la tête vers le fautif
+    if (this.ai && this.ai.lookAt) { const to = _v.copy(this.ai.lookAt).sub(this.curPos).applyQuaternion(_q.copy(this.curQuat).invert()); look = THREE.MathUtils.clamp(Math.atan2(to.x, to.z), -1.4, 1.4); }
+    else if (this.ai && (this.ai.anger > 0.45 || this.ai.mode === 'stopped') && player) { // tourne la tête vers le fautif
       const to = _v.copy(player.curPos).sub(this.curPos).applyQuaternion(_q.copy(this.curQuat).invert()); look = THREE.MathUtils.clamp(Math.atan2(to.x, to.z), -1.3, 1.3);
     }
     D.neck.rotation.set(D.neck.userData.rest + s.hp + (s.ko > 0 ? 0.5 : 0), look, -s.hr);
@@ -1087,7 +1094,7 @@ class Car {
     this.wheelDefs.forEach((w, i) => {
       vc.setWheelSteering(i, (w.front ? this.steer : 0) + (w.bend || 0)); // un triangle tordu fait tirer la voiture
       const hb = inp.handbrake && !w.front;
-      vc.setWheelFrictionSlip(i, slide ? 0.05 : s.grip * (hb ? 0.6 : 1)); vc.setWheelSideFrictionStiffness(i, slide ? 0 : hb ? 0.35 : 1);
+      vc.setWheelFrictionSlip(i, slide ? 0.05 : s.grip * (hb ? 0.6 : 1) * (1 - weather.rain * 0.3)); vc.setWheelSideFrictionStiffness(i, slide ? 0 : hb ? 0.35 : 1);
       vc.setWheelEngineForce(i, w.front ? 0 : F / 2); // propulsion
       vc.setWheelBrake(i, ((brakeF + roll) / 4 + (hb ? mass * 3 : 0)) * dt);
     });
@@ -1482,18 +1489,66 @@ addEventListener('wheel', e => { if (RP.on) RP.dist = THREE.MathUtils.clamp(RP.d
 
 // ---------- jeu ----------
 const COLORS = [0xc0392b, 0x2e86de, 0xf1c40f, 0x27ae60, 0xecf0f1, 0x2c3e50, 0x8e44ad, 0xe67e22];
-await Promise.all(['milano', 'ace', 'fairheaven', 'asti'].map(ensureModel));
+{ const ld = document.getElementById('load'); if (ld) ld.textContent = 'CRASH LAB… préparation des voitures'; }
+for (const t of REAL_KEYS) await ensureModel(t); // tout est prêt avant de jouer : aucun à-coup quand un PNJ apparaît
 let player = new Car(0, 0, 0, 0xb3261e, true, 'milano');
 new Car(-4, 110, Math.PI / 2, 0x2e86de, false, 'fairheaven');
 new Car(4, 110, -0.3, 0xecf0f1, false, 'ace');
 new Car(0, 180, 0, 0x27ae60, false, 'asti');
 const town = window.__town;
+// ---------- collisions par zones : seuls les volumes fixes proches d'une voiture ou d'un objet en mouvement restent actifs ----------
+const STREAM = { cells: new Map(), on: new Set(), t: 0, size: 40 };
+world.colliders.forEach(c => {
+  const b = c.parent(); if (!b || !b.isFixed()) return;
+  if (c.shapeType() === R.ShapeType.Cuboid && c.halfExtents().x > 300) return; // le sol reste toujours actif
+  const p = c.translation(), k = Math.floor(p.x / STREAM.size) + ',' + Math.floor(p.z / STREAM.size);
+  if (!STREAM.cells.has(k)) STREAM.cells.set(k, []); STREAM.cells.get(k).push(c); c.setEnabled(false);
+});
+function streamColliders(dt) {
+  STREAM.t -= dt; if (STREAM.t > 0) return; STREAM.t = 0.2;
+  const want = new Set(), S = STREAM.size, add = (x, z, r) => { for (let i = Math.floor((x - r) / S); i <= Math.floor((x + r) / S); i++) for (let j = Math.floor((z - r) / S); j <= Math.floor((z + r) / S); j++) want.add(i + ',' + j); };
+  for (const c of cars) add(c.curPos.x, c.curPos.z, 30 + Math.abs(c.speed) * 1.2); // marge selon la vitesse
+  for (const o of dyn) if (!o.body.isSleeping()) { const t = o.body.translation(); add(t.x, t.z, 12); }
+  for (const k of STREAM.on) if (!want.has(k)) { for (const c of STREAM.cells.get(k) || []) c.setEnabled(false); STREAM.on.delete(k); }
+  for (const k of want) if (!STREAM.on.has(k)) { for (const c of STREAM.cells.get(k) || []) c.setEnabled(true); STREAM.on.add(k); }
+}
+// ---------- pluie : rideau de gouttes autour de la caméra, ciel bas, chaussée mouillée ----------
+const RAINN = 3200, rainPos = new Float32Array(RAINN * 6);
+const rainGeo = new THREE.BufferGeometry(); rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+const rainLines = new THREE.LineSegments(rainGeo, new THREE.LineBasicMaterial({ color: 0xa9b8c6, transparent: true, opacity: 0.45 })); rainLines.frustumCulled = false; rainLines.visible = false; scene.add(rainLines);
+for (let i = 0; i < RAINN; i++) { rainPos[i * 6] = (Math.random() - 0.5) * 50; rainPos[i * 6 + 1] = Math.random() * 25; rainPos[i * 6 + 2] = (Math.random() - 0.5) * 50; }
+const DRY = { fog: new THREE.Color(0xbcc6cf), near: 110, far: 620, sun: 2.4, hemi: 1.1 }, WET = { fog: new THREE.Color(0x7d8790), near: 40, far: 330, sun: 0.5, hemi: 0.75 };
+let wetMats = null;
+function updateWeather(dt) {
+  weather.rain += THREE.MathUtils.clamp(weather.target - weather.rain, -dt * 0.15, dt * 0.15); // la pluie arrive et s'arrête progressivement
+  const w = weather.rain;
+  scene.fog.color.copy(DRY.fog).lerp(WET.fog, w); scene.fog.near = DRY.near + (WET.near - DRY.near) * w; scene.fog.far = DRY.far + (WET.far - DRY.far) * w;
+  scene.background.copy(scene.fog.color); sky.visible = w < 0.6; sun.intensity = DRY.sun + (WET.sun - DRY.sun) * w; hemi.intensity = DRY.hemi + (WET.hemi - DRY.hemi) * w;
+  // chaussée mouillée : plus lisse et plus sombre (reflets)
+  wetMats ||= [MAT.ground, town.M?.asph, town.M?.walk].filter(Boolean).map(m => ({ m, r: m.roughness, c: m.color.clone() }));
+  for (const o of wetMats) { o.m.roughness = o.r - (o.r - 0.28) * w; o.m.metalness = 0.12 * w; o.m.color.copy(o.c).multiplyScalar(1 - 0.35 * w); }
+  rainLines.visible = w > 0.05; rainLines.material.opacity = 0.45 * w;
+  if (rainLines.visible) {
+    const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z, fall = 11 * dt, sx = 1.2 * dt;
+    for (let i = 0; i < RAINN; i++) {
+      const j = i * 6; let x = rainPos[j], y = rainPos[j + 1] - fall, z = rainPos[j + 2];
+      if (y < cy - 6 || Math.abs(x + sx - cx) > 25 || Math.abs(z - cz) > 25) { x = cx + (Math.random() - 0.5) * 50; y = cy + 4 + Math.random() * 18; z = cz + (Math.random() - 0.5) * 50; }
+      rainPos[j] = x + sx; rainPos[j + 1] = y; rainPos[j + 2] = z; rainPos[j + 3] = x + sx - 0.06; rainPos[j + 4] = y + 0.55; rainPos[j + 5] = z;
+    }
+    rainGeo.attributes.position.needsUpdate = true;
+  }
+  updateRainSound();
+}
 const traffic = new TRAF.Traffic({ cars, Car, ensureModel, REAL_KEYS, COLORS, player: () => player, horn: hornSound, say: sayBubble, town });
 const TOWN_SPAWN = (() => { const a = TOWNM.nodePos(4, 2); return { x: a.x - 1.75, z: a.z + 30, yaw: 0 }; })();
 const peds = new PEDS.Peds({ scene, world, R, dyn, cars, town, player: () => player, sayFn: sayBubble, clock: () => traffic.t, thud: (pos, sp) => { if (ac) crashSound(Math.min(8, sp * 0.4)); } });
 traffic.pedsNear = (pos, r) => peds.near(pos, r);
 traffic.exitDriver = (car, brain) => peds.exitDriver(car, brain);
 traffic.spawnCrew = (car, em, done) => peds.spawnCrew(car, em, done);
+traffic.wet = () => weather.rain; peds.wet = () => weather.rain;
+traffic.delivery = (car, br) => peds.spawnDelivery(car, br);
+peds.onAccident = pos => (traffic.recent ||= []).push({ pos, t: traffic.t });
+traffic.samaritan = (car, br, at) => peds.spawnSamaritan(car, br, at);
 traffic.victims = () => peds.list.filter(p => p.alive && p.state === 'down' && p.severe);
 traffic.hitRun = () => peds.hitRun && peds.hitRun.said;
 // sirène deux tons « pin-pon » (435 / 580 Hz) pour chaque véhicule d'urgence proche
@@ -1646,6 +1701,7 @@ const hud = { spd: document.getElementById('spd'), dmgT: document.getElementById
 let shake = 0, shockT = 0;
 function koMsg() { hud.shock.textContent = 'INCONSCIENT'; hud.shock.style.opacity = 1; shockT = 4; }
 function onImpact(car, mag) {
+  if (mag > 4 && typeof traffic !== 'undefined') { const r = (traffic.recent ||= []); if (!r.some(x => x.pos.distanceTo(car.curPos) < 12 && traffic.t - x.t < 20)) r.push({ pos: car.curPos.clone(), t: traffic.t, car }); }
   if (mag > 4 && typeof peds !== 'undefined') peds.onCrash(car.curPos, mag);
   if (mag > 3.5 && (car === player || car.curPos.distanceTo(player.curPos) < 40) && (lastCrash.step < 0 || simStep - lastCrash.step > 120)) {
     lastCrash = { step: simStep, car };
@@ -1885,7 +1941,11 @@ function frame(now) {
   if (RP.on) { replayFrame(dt); updateSmoke(0); sky.position.copy(camera.position); renderer.render(scene, camera); requestAnimationFrame(frame); return; }
   readInput();
   acc += dt * timeScale;
-  while (acc >= H) {
+  updateWeather(dt);
+  streamColliders(dt);
+  let nSteps = 0;
+  if (acc > H * 4) acc = H * 4; // jamais plus de 4 pas de physique par image (pas d'emballement si une image est lente)
+  while (acc >= H && nSteps++ < 4) {
     traffic.update(H);
     for (const c of cars) c.step(H);
     world.step();
@@ -1932,6 +1992,7 @@ menu.innerHTML = `<h2>CRASH LAB — menu</h2>
 <div class="sec">Vitesse : <b id="mSpdV"></b></div><input type="range" id="mSpd" min="10" max="200" step="5">
 <div class="row"><button id="mGo" class="go">LANCER LE TEST (L)</button></div>
 <div class="sec">Conducteur</div><div class="row" id="mBelt"></div>
+<div class="sec">Météo</div><div class="row" id="mWeather"></div>
 <div class="sec">Temps</div><div class="row" id="mTime"></div>
 <div class="row"><button id="mReplay">Revoir le crash (P)</button><button id="mRep">Réparer (R)</button><button id="mClr">Nettoyer débris + voitures</button><button id="mCar">Poser une voiture (E)</button></div>
 <div class="hint">M : fermer · la simulation est en pause pendant le menu</div>`;
@@ -1947,6 +2008,7 @@ function refreshMenu() {
   mk('mModels', TYPE_KEYS.map(k => [k, TYPES[k].name]), player.type, k => switchType(k));
   mk('mTests', Object.entries(TESTS).map(([k, t]) => [k, t.name]), testMode, k => testMode = k);
   mk('mBelt', [[true, 'Ceinture attachée'], [false, 'Sans ceinture (éjection possible)']], belt, k => belt = k);
+  mk('mWeather', [[0, 'Temps sec'], [1, 'Pluie']], weather.target, k => weather.target = k);
   mk('mTime', [[1, 'Normal'], [0.25, 'Ralenti ×0.25'], [0.1, 'Super ralenti ×0.1']], preMenuScale, k => preMenuScale = k);
   document.getElementById('mSpd').value = testSpeed; document.getElementById('mSpdV').textContent = testSpeed + ' km/h';
 }
@@ -1970,7 +2032,7 @@ function toggleMenu(open = !menuOpen) {
 }
 addEventListener('keydown', e => { if (e.code === 'KeyM') toggleMenu(); });
 
-window.CL = { peds, net, remotes, aiProxies, hostNet, joinNet, traffic, town, goTown, goLab, TOWNM, startReplay, stopReplay, RP, REC, get lastCrash() { return lastCrash; }, renderer, scene, set belt(v) { belt = v; }, get belt() { return belt; }, toggleMenu, get testMode() { return testMode; }, set testMode(v) { testMode = v; }, crashTest, switchType, get player() { return player; }, setSlow(v) { timeScale = v; hud.slow.style.display = v < 1 ? 'block' : 'none'; hud.slow.textContent = `RALENTI ×${v}`; }, cars, free, camera, THREE, get camMode() { return camMode; }, set camMode(v) { camMode = v; hud.cam.textContent = CAM_NAMES[v]; } }; // outil de test
+window.CL = { weather, STREAM, world, dyn, recordFrame, peds, net, remotes, aiProxies, hostNet, joinNet, traffic, town, goTown, goLab, TOWNM, startReplay, stopReplay, RP, REC, get lastCrash() { return lastCrash; }, renderer, scene, set belt(v) { belt = v; }, get belt() { return belt; }, toggleMenu, get testMode() { return testMode; }, set testMode(v) { testMode = v; }, crashTest, switchType, get player() { return player; }, setSlow(v) { timeScale = v; hud.slow.style.display = v < 1 ? 'block' : 'none'; hud.slow.textContent = `RALENTI ×${v}`; }, cars, free, camera, THREE, get camMode() { return camMode; }, set camMode(v) { camMode = v; hud.cam.textContent = CAM_NAMES[v]; } }; // outil de test
 goTown(); // on démarre en ville
 const roomQ = new URLSearchParams(location.search).get('room'); if (roomQ) setTimeout(() => joinNet(roomQ), 800);
 document.getElementById('load').remove();
