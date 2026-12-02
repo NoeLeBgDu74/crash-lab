@@ -144,7 +144,7 @@ class Brain {
         const px = _v.x + cf.x * hl * a + cr.x * hw * bb, pz = _v.z + cf.z * hl * a + cr.z * hw * bb;
         const lz = px * fw.x + pz * fw.z, lx = px * rt.x + pz * rt.z;
         if (lz < -0.5 || lz > 55) continue;
-        if (Math.abs(lx - this.offset) > lane + 0.9 * me.k[0] + Math.max(0, lz) * 0.015) continue;
+        if (Math.abs(lx - this.offset) > (this.em && this.offset < -2 ? 1.6 : lane + 0.9 * me.k[0]) + Math.max(0, lz) * 0.015) continue;
         best = Math.min(best, lz - myHalfL);
       }
       if (best < gap) { gap = best; const lv = c.body.linvel(); vAhead = lv.x * fw.x + lv.z * fw.z; who = c; }
@@ -185,6 +185,9 @@ class Brain {
       if (gapSide < 0.45 && rel > 13 && this.nearCd <= 0 && this.honkCd <= 0) { this.nearCd = 25; this.honk(this.p.aggr > 0.5); this.anger += 0.25 * (0.5 + this.p.aggr); this.say(LINES.nearMiss); if (this.p.aggr > 0.6) this.gesture(); }
     }
 
+    // --- coincé contre un obstacle : marche arrière, puis on repart ---
+    if (this.backT > 0) { this.backT -= dt; car.reverse = true; inp.throttle = 0; inp.brake = 1; inp.handbrake = false; inp.steer = -this.backSteer; if (this.backT <= 0) { car.reverse = false; this.stuckT = 0; if (!this.em) this.sys.reroute(this); } this.lights(t); return; }
+    if (car.input.throttle > 0.6 && Math.abs(v) < 0.4 && this.mode !== 'stopped') { this.stuckT = (this.stuckT || 0) + dt; if (this.stuckT > 2.5) { this.backT = 1.6; this.backSteer = Math.sign(car.input.steer) || 1; if (this.sayCd <= 0) this.say(['Bon, je recule…', 'Mince, je suis coincé.']); } } else this.stuckT = 0;
     // --- véhicule d'urgence ---
     if (this.em) {
       const em = this.em; em.t = (em.t || 0) + dt;
@@ -192,7 +195,8 @@ class Brain {
         const dPl = P.curPos.distanceTo(car.curPos);
         if (dPl < 14 && P.speed < 1.2) { em.stopT = (em.stopT || 0) + dt; if (em.stopT > 1.5) { em.phase = 'onsite'; em.target = P.curPos.clone(); this.say('Police ! Restez dans le véhicule.', true); } }
         else em.stopT = 0;
-        if (dPl < 40) { // dernière approche : droit sur lui
+        const sameStreet = Math.abs(P.curPos.x - car.curPos.x) < 5 || Math.abs(P.curPos.z - car.curPos.z) < 5;
+        if (dPl < 40 && (sameStreet || dPl < 12)) { // dernière approche : droit sur lui, s'il est dans la même rue
           const lx = toP.dot(rt), lz = toP.dot(fw), ang = Math.atan2(-lx, lz);
           inp.steer = THREE.MathUtils.clamp(ang / 0.5, -1, 1); const want = dPl > 10 ? Math.min(25, P.speed + 6) : Math.max(0, P.speed - 1);
           inp.throttle = v < want ? 1 : 0; inp.brake = v > want + 2 ? 0.8 : 0; inp.handbrake = false;
@@ -302,7 +306,8 @@ class Brain {
     if (A.gap < 2.2) vt = 0;
     // le joueur grille le rouge devant moi : coup de frein + klaxon
     if (!this.redAhead && A.who === P && A.gap < 18 && P.speed > 6 && Math.abs(P.body.linvel().x * fw.x + P.body.linvel().z * fw.z) < 3 && this.redRunCd < 0) { this.redRunCd = 8; this.honk(true); this.say(LINES.redRun); this.anger += 0.3; }
-    if (this.em && A.gap < 14 && A.vAhead < 1.5) { this.offset = -3.4; this.offsetT = 1.5; }
+    if (this.em && A.gap < 14 && A.vAhead < 1.5) { this.offset = -3.4; this.offsetT = Math.max(this.offsetT, 3); }
+    if (this.em && A.gap < 2.5 && Math.abs(v) < 0.5) { this.emBlockT = (this.emBlockT || 0) + dt; if (this.emBlockT > 2) { this.emBlockT = 0; this.backT = 1.2; this.backSteer = -1; this.offset = -3.4; this.offsetT = 6; } } else this.emBlockT = 0;
     // bloqué derrière quelqu'un d'arrêté sans raison (pas de feu rouge proche)
     const atLight = this.stops.length && this.stops[0].idx - this.idx < 3;
     if (A.gap < 10 && Math.abs(A.vAhead) < 0.5 && v < 0.5 && !atLight) {
@@ -476,6 +481,7 @@ export class Traffic {
         const i2 = i + di, j2 = j + dj; if (i2 < 0 || j2 < 0 || i2 >= TOWN.NX || j2 >= TOWN.NZ) continue;
         const a = nodePos(i, j), b = nodePos(i2, j2), dir = b.clone().sub(a).normalize(), pos = a.clone().lerp(b, 0.5).addScaledVector(rightOf(dir), LANE);
         const d = pos.distanceTo(target); if (d < 110 || d > 240 || pos.distanceTo(P.curPos) < 70) continue;
+        if (nodePos(i2, j2).distanceTo(target) > nodePos(i, j).distanceTo(target)) continue; // voie orientée vers l'incident
         if (this.cars.some(c => c.curPos.distanceTo(pos) < 12)) continue;
         best = { i, j, di, dj, pos, dir };
       }

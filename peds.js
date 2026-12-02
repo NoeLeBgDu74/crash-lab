@@ -241,11 +241,14 @@ export class Peds {
   move(p, dt) {
     let sp = 0, dir = null;
     const L0 = p.leader;
-    if (L0 && (!L0.alive)) { p.leader = null; } // l'autre est parti : il continue seul sur le même trajet
+    if (L0 && (!L0.alive)) { p.leader = null; p.relink = true; } // l'autre est parti : il continue seul sur le même trajet
     else if (L0 && L0.state === 'down' && p.state !== 'watch') { p.state = 'watch'; p.stT = 0; p.target = L0.rag ? new THREE.Vector3().copy(L0.rag.segs[0].body.translation()) : L0.pos.clone(); p.helpMode = true; p.stDur = 60; this.say(p, p.child ? ['Papa !! Papaaa !', 'Maman !!'] : ['Chéri !!', 'Oh non !! Réponds-moi !', 'Au secours !!'], true); }
     else if (L0 && ['walk', 'cross', 'wait', 'idle', 'follow'].includes(p.state) && ['walk', 'cross', 'wait', 'idle', 'hurt'].includes(L0.state)) {
       const lf = new THREE.Vector3(Math.sin(L0.yaw), 0, Math.cos(L0.yaw)), side = new THREE.Vector3(-lf.z, 0, lf.x);
-      const tgt = L0.state === 'idle' && L0.chatting ? L0.pos.clone().addScaledVector(lf, 0.9) : L0.pos.clone().addScaledVector(side, p.child ? 0.45 : 0.65).addScaledVector(lf, -0.1);
+      const ax = TOWN.x0 + Math.round((L0.pos.x - TOWN.x0) / TOWN.S) * TOWN.S, az = TOWN.z0 + Math.round((L0.pos.z - TOWN.z0) / TOWN.S) * TOWN.S;
+      const away = Math.abs(L0.pos.x - ax) < Math.abs(L0.pos.z - az) ? new THREE.Vector3(Math.sign(L0.pos.x - ax) || 1, 0, 0) : new THREE.Vector3(0, 0, Math.sign(L0.pos.z - az) || 1);
+      if (side.dot(away) < 0 && L0.state !== 'cross') side.negate(); // se met côté maisons
+      const tgt = L0.state === 'idle' && L0.chatting ? L0.pos.clone().addScaledVector(lf, 0.9) : L0.pos.clone().addScaledVector(side, p.child ? 0.45 : 0.6).addScaledVector(lf, -0.1);
       dir = _v2.copy(tgt).sub(p.pos); dir.y = 0; const dist = dir.length(); dir.normalize();
       sp = dist > 0.25 ? Math.min(3.5, (L0.curSpeed || 0) + dist * 1.2) : 0; p.state = 'follow';
       if (L0.chatting) { p.look = L0.pos.clone(); p.lookT = 0.5; p.talking = 'calm'; } else p.talking = null;
@@ -253,9 +256,13 @@ export class Peds {
       p.from = L0.from; p.to = L0.to;
     } else if (p.state === 'follow') p.state = 'walk';
     // de temps en temps, un couple s'arrête pour discuter
-    if (p.mate && p.mate.alive && p.state === 'walk' && Math.random() < dt / 45) { p.state = 'idle'; p.stT = 0; p.chatting = true; p.talking = 'calm'; p.idleT = 6 + Math.random() * 6; p.after = () => { p.chatting = false; p.talking = null; p.state = 'walk'; }; }
+    if (p.mate && p.mate.alive && p.state === 'walk' && p.pos.y > 0.1 && Math.random() < dt / 45) { p.state = 'idle'; p.stT = 0; p.chatting = true; p.talking = 'calm'; p.idleT = 6 + Math.random() * 6; p.after = () => { p.chatting = false; p.talking = null; p.state = 'walk'; }; }
     if (p.driverOf && (p.state === 'walk' || p.state === 'cross' || p.state === 'wait')) p.backFn(); // après une esquive : retourne à sa voiture
-    if (p.state === 'walk' || p.state === 'cross') {
+    if (p.state === 'walk' && p.relink) { p.relink = false; this.reattach(p); }
+    if (p.state === 'walk' && (p.needSidewalk || p.pos.y < 0.05)) { // sur la chaussée : remonte sur le trottoir le plus proche
+      const sw = this.sidewalkNear(p.pos, p.pos); dir = _v2.copy(sw).sub(p.pos); dir.y = 0; const dd = dir.length(); dir.normalize(); sp = p.speed * 1.2;
+      if (dd < 0.35 || p.pos.y > 0.1) { p.needSidewalk = false; this.reattach(p); p.needSidewalk = false; }
+    } else if (p.state === 'walk' || p.state === 'cross') {
       const tgt = this.corner(p.to.i, p.to.j, p.to.sx, p.to.sz);
       dir = _v2.copy(tgt).sub(p.pos); dir.y = 0; const dist = dir.length(); dir.normalize(); sp = p.speed;
       if (p.state === 'cross' && p.baseSpeed) { // le feu change pendant qu'il traverse : il presse le pas
@@ -284,15 +291,15 @@ export class Peds {
       if (ok || p.stT > 40) { p.to = nx; p.state = 'cross'; p.checkT = 0; p.baseSpeed = p.baseSpeed || p.speed; p.speed = p.baseSpeed * (p.per.mood === 'âgé' ? 1 : 1.1); }
       else if (p.stT > 2) { p.look = p.pos.clone().addScaledVector(side, Math.sin(this.t * 0.7 + p.idx) * 12); p.lookT = 0.3; }
     } else if (p.state === 'dodge') {
-      dir = p.dodgeDir; sp = 4.2; if (p.stT > 0.55) { p.state = p.afterDodge || 'walk'; p.stT = 0; p.afterDodge = null; if (p.state === 'angry') this.say(p, L.angry); }
+      dir = p.dodgeDir; sp = 4.2; if (p.stT > 0.55) { p.relink = true; p.state = p.afterDodge || 'walk'; p.stT = 0; p.afterDodge = null; if (p.state === 'angry') this.say(p, L.angry); }
     } else if (p.state === 'flee') {
       dir = _v2.copy(p.pos).sub(p.fleeFrom || p.pos); dir.y = 0; if (dir.lengthSq() < 0.01) dir.set(1, 0, 0); dir.normalize(); sp = 4.3;
-      if (p.stT > (p.stDur || 4)) { p.state = 'walk'; p.stT = 0; }
+      if (p.stT > (p.stDur || 4)) { p.state = 'walk'; p.stT = 0; p.relink = true; }
     } else if (p.state === 'watch') { // approche pour regarder / aider / filmer
       dir = _v2.copy(p.target).sub(p.pos); dir.y = 0; const dist = dir.length(); dir.normalize(); sp = dist > (p.helpMode ? 2.2 : 7) ? (p.helpMode ? 3.2 : 1.6) : 0;
       p.look = p.target; p.lookT = 1;
-      if (p.stT > (p.stDur || 25)) { p.state = 'walk'; p.stT = 0; }
-    } else if (p.state === 'angry') { sp = 0; if (p.stT > 3.5) { p.state = p.driverOf ? 'idle' : 'walk'; p.stT = 0; } }
+      if (p.stT > (p.stDur || 25)) { p.state = 'walk'; p.stT = 0; p.relink = true; }
+    } else if (p.state === 'angry') { sp = 0; if (p.stT > 3.5) { p.state = p.driverOf ? 'idle' : 'walk'; p.stT = 0; p.relink = true; } }
     else if (p.state === 'goto') {
       dir = _v2.copy(p.target).sub(p.pos); dir.y = 0; const dist = dir.length(); dir.normalize(); sp = p.gotoSpeed || 1.4;
       if (dist < 0.5 || p.stT > 20) { sp = 0; p.state = 'idle'; p.stT = 0; const f = p.onArrive; p.onArrive = null; f?.(); }
@@ -336,6 +343,11 @@ export class Peds {
       const fx = (p.pos.x - TOWN.x0) / TOWN.S, fz = (p.pos.z - TOWN.z0) / TOWN.S;
       if (Math.abs(fx - Math.round(fx)) < Math.abs(fz - Math.round(fz))) p.pos.x += Math.sign(TOWN.x0 + Math.round(fx) * TOWN.S - p.pos.x) * 0.05; else p.pos.z += Math.sign(TOWN.z0 + Math.round(fz) * TOWN.S - p.pos.z) * 0.05;
     }
+  }
+  reattach(p) {
+    const i = THREE.MathUtils.clamp(Math.round((p.pos.x - TOWN.x0) / TOWN.S), 0, TOWN.NX - 1), j = THREE.MathUtils.clamp(Math.round((p.pos.z - TOWN.z0) / TOWN.S), 0, TOWN.NZ - 1), n = nodePos(i, j);
+    p.to = { i, j, sx: Math.sign(p.pos.x - n.x) || 1, sz: Math.sign(p.pos.z - n.z) || 1 }; p.to.prev = null; p.from = { ...p.to };
+    p.needSidewalk = p.pos.y < 0.07;
   }
   carsNear(pos, r) { return this.cars.some(c => c.curPos.distanceTo(pos) < r && Math.abs(c.speed) > 1); }
   collide(p) {
@@ -385,7 +397,7 @@ export class Peds {
     const t = p.rag.segs[0].body.translation(); this.removeRag(p);
     p.pos.set(t.x, 0.14, t.z);
     for (let k = 0; k < 200 && !this.walkable(p.pos.x, p.pos.z); k++) this.step(p, 0, 0); // revient sur le trottoir
-    p.state = 'walk'; p.stT = 0; p.hurtT = 45; p.look = this.player().curPos.clone(); p.lookT = 3;
+    p.state = 'walk'; p.stT = 0; p.hurtT = 45; p.relink = true; p.look = this.player().curPos.clone(); p.lookT = 3;
     this.say(p, L.hurt, true); if (p.per.temper > 0.6) { p.state = 'angry'; p.stT = 0; }
   }
   // un conducteur PNJ descend après un accrochage : constate les dégâts, va voir l'autre conducteur, remonte
