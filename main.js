@@ -3,7 +3,10 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-const { loadCarModel } = await import('./realcar.js?v=' + Date.now());
+const V = Date.now();
+const { loadCarModel } = await import('./realcar.js?v=' + V);
+const TOWNM = await import('./town.js?v=' + V);
+const TRAF = await import('./traffic.js?v=' + V);
 
 await RAPIER.init();
 const R = RAPIER;
@@ -94,9 +97,9 @@ function dynBarrel(x, z) {
   dyn.push({ body: b, mesh: m });
 }
 {
-  const gb = world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
-  world.createCollider(R.ColliderDesc.cuboid(600, 0.5, 600).setFriction(1.0), gb);
-  const gm = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), MAT.ground); gm.rotation.x = -Math.PI / 2; gm.receiveShadow = true; scene.add(gm);
+  const gb = world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(0, -0.5, -600));
+  world.createCollider(R.ColliderDesc.cuboid(900, 0.5, 1250).setFriction(1.0), gb);
+  const gm = new THREE.Mesh(new THREE.PlaneGeometry(1800, 2500), MAT.ground); gm.rotation.x = -Math.PI / 2; gm.position.z = -600; gm.receiveShadow = true; scene.add(gm); MAT.ground.map.repeat.set(150, 208);
   // mur de crash test
   fixedBox(30, 3, 2, 0, 1.5, 220, MAT.concrete);
   // tremplins
@@ -109,6 +112,7 @@ function dynBarrel(x, z) {
   // barils
   for (let i = 0; i < 12; i++) dynBarrel(14 + (i % 4) * 0.8, 120 + Math.floor(i / 4) * 0.8);
   buildMap();
+  window.__town = TOWNM.buildTown({ world, R, scene, addStatic, canvasTex, dyn, UP: new THREE.Vector3(0, 1, 0) });
   flushStatic();
 }
 
@@ -251,6 +255,32 @@ function updateLoops(car, dt) {
   SND.wind.g.gain.setTargetAtTime(Math.min(0.25, aspd * aspd / 6000), t, 0.2);
 }
 
+function hornSound(pos, long) {
+  if (!ac) return;
+  const d = pos.distanceTo(camera.position); if (d > 120) return;
+  const t = ac.currentTime, len = long ? 1.1 : 0.32, vol = 0.22 * Math.max(0.08, 1 - d / 120);
+  const g = ac.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.02); g.gain.setValueAtTime(vol, t + len - 0.05); g.gain.linearRampToValueAtTime(0, t + len);
+  const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 2200;
+  for (const hz of [415, 523]) { const o = ac.createOscillator(); o.type = 'square'; o.frequency.value = hz * (0.98 + Math.random() * 0.04); o.connect(f); o.start(t); o.stop(t + len); }
+  f.connect(g).connect(ac.destination);
+}
+const bubbles = [];
+function sayBubble(car, text) {
+  let b = bubbles.find(x => x.t <= 0);
+  if (!b) { const el = document.createElement('div'); el.className = 'bub'; document.body.appendChild(el); b = { el }; bubbles.push(b); }
+  b.car = car; b.t = 4.5; b.el.textContent = text; b.el.style.display = 'block';
+}
+function updateBubbles(dt) {
+  for (const b of bubbles) {
+    if (b.t <= 0) continue; b.t -= dt;
+    const p = _v.copy(b.car.mesh.position); p.y += 2.3; const dist = p.distanceTo(camera.position);
+    p.project(camera);
+    if (b.t <= 0 || p.z > 1 || dist > 70 || !b.car.mesh.parent) { b.el.style.display = 'none'; if (b.t <= 0) continue; continue; }
+    b.el.style.display = 'block'; b.el.style.left = ((p.x + 1) / 2 * innerWidth) + 'px'; b.el.style.top = ((1 - p.y) / 2 * innerHeight) + 'px';
+    b.el.style.opacity = Math.min(1, b.t * 2) * (dist > 45 ? 0.6 : 1);
+  }
+}
+
 function glassSound() { noiseBurst(0.5, 'highpass', 3500, 0.7, 0.5, 5); setTimeout(() => noiseBurst(0.35, 'bandpass', 6000, 4, 0.25, 4), 60); }
 function airbagSound() { noiseBurst(0.18, 'lowpass', 900, 0.5, 1.0, 2); noiseBurst(0.6, 'bandpass', 2500, 0.8, 0.25, 2); }
 
@@ -282,6 +312,7 @@ async function ensureModel(t) {
 const UP = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _f = new THREE.Vector3(), _r = new THREE.Vector3();
 const cars = [];
+const bodyCar = new Map(); // poignée Rapier → voiture
 
 // ---------- étincelles ----------
 const SPK = 600, spkPos = new Float32Array(SPK * 3), spkVel = new Float32Array(SPK * 3), spkLife = new Float32Array(SPK);
@@ -446,6 +477,7 @@ class Car {
     this.colLow = world.createCollider(R.ColliderDesc.cuboid(s.W / 2 * k[0], 0.28 * k[1], s.L / 2 * k[2]).setTranslation(0, -0.05 * k[1], 0).setMass(s.mass * 0.85).setFriction(0.45).setRestitution(0), this.body);
     this.colCab = world.createCollider(R.ColliderDesc.cuboid(s.W * 0.4 * k[0], 0.22 * k[1], 0.85 * k[2]).setTranslation(0, 0.47 * k[1], -0.2 * k[2]).setMass(s.mass * 0.15).setFriction(0.45).setRestitution(0), this.body);
     this.colLow.setCollisionGroups(CAR_GROUP); this.colCab.setCollisionGroups(CAR_GROUP);
+    bodyCar.set(this.body.handle, this);
     const vc = this.vc = world.createVehicleController(this.body);
     vc.indexUpAxis = 1; vc.setIndexForwardAxis = 2;
     const rest = 0.3;
@@ -767,10 +799,16 @@ class Car {
     s.flail = Math.max(0, s.flail - dt * (s.ko > 0 ? 0.05 : 1.2));
     if (Math.hypot(a.x, a.y, a.z) > 420) { if (s.ko <= 0 && this.player) koMsg(); s.ko = 8; } // > ~43 g : perte de connaissance
     if (s.ko > 0) s.ko -= dt;
+    if (this.gesture > 0) this.gesture -= dt;
     D.torso.rotation.set(D.torso.userData.rest + s.tp, 0, -s.tr);
-    D.neck.rotation.set(D.neck.userData.rest + s.hp + (s.ko > 0 ? 0.5 : 0), s.hy, -s.hr);
+    let look = s.hy;
+    if (this.ai && (this.ai.anger > 0.45 || this.ai.mode === 'stopped') && player) { // tourne la tête vers le fautif
+      const to = _v.copy(player.curPos).sub(this.curPos).applyQuaternion(_q.copy(this.curQuat).invert()); look = THREE.MathUtils.clamp(Math.atan2(to.x, to.z), -1.3, 1.3);
+    }
+    D.neck.rotation.set(D.neck.userData.rest + s.hp + (s.ko > 0 ? 0.5 : 0), look, -s.hr);
     for (const A of D.arms) {
       const r = A.shd.userData.rest, f = s.flail;
+      if (this.gesture > 0 && A === D.arms[0]) { A.shd.rotation.set(-2.7 + Math.sin(simStep * 0.35) * 0.25, 0, 0.35); A.el.rotation.x = -0.5; continue; }
       A.shd.rotation.set(r.x - f * 0.9 + (s.ko > 0 ? 0.9 : 0), 0, r.z + A.sx * f * 0.6 - s.tr * 0.5);
       A.el.rotation.x = A.el.userData.rest + f * 0.8 + (s.ko > 0 ? 0.6 : 0);
     }
@@ -932,6 +970,7 @@ class Car {
   clearOr() { return this.real ? this.clear : TYPES[this.type].clear; }
 
   dispose() {
+    bodyCar.delete(this.body.handle); if (this.ai) this.ai.dead = true;
     world.removeVehicleController(this.vc); world.removeRigidBody(this.body); scene.remove(this.mesh);
     cars.splice(cars.indexOf(this), 1);
   }
@@ -995,7 +1034,7 @@ class Car {
       else { puff(ep, 0x222222, 0.6, 2.2, 3.5, 0.45); if (Math.random() < 0.6) puff(ep, 0xff8a20, 0.35, 1.5, 0.5, 0.9); }
     }
     let thrIn = inp.throttle, brkIn = inp.brake;
-    if (!this.reverse && brkIn > 0.1 && thrIn < 0.05 && speed < 0.6) this.reverse = true;
+    if (!this.ai && !this.reverse && brkIn > 0.1 && thrIn < 0.05 && speed < 0.6) this.reverse = true;
     else if (this.reverse && thrIn > 0.1 && speed > -0.6) this.reverse = false;
     if (this.reverse) { thrIn = inp.brake; brkIn = inp.throttle; }
     this.thr += (thrIn - this.thr) * Math.min(1, dt * 6); this.brk = brkIn;
@@ -1093,6 +1132,8 @@ class Car {
       this.addScratch(lp, ld, 0.25 + Math.min(0.35, sl * 0.02), Math.min(0.5, 0.04 + sl * 0.012));
     });
     if (mag < 1.4) return;
+    let hitter = null; for (const ob of oth) { const c = ob && bodyCar.get(ob.handle); if (c && c !== this) { hitter = c; break; } }
+    this.ai?.onHit(mag, hitter);
     if (Math.hypot(dvx, dvz) > 2) this.cruise = 0; // un atterrissage ne coupe pas le lancement, un choc oui
     // Physique du choc : seule la composante NORMALE du changement de vitesse écrase la tôle
     // (frontal = tout écrase ; choc rasant = surtout des rayures). Écrasement ≈ v·√(m/k) (ressort linéaire, ~0,65 m à 56 km/h).
@@ -1404,6 +1445,11 @@ let player = new Car(0, 0, 0, 0xb3261e, true, 'milano');
 new Car(-4, 110, Math.PI / 2, 0x2e86de, false, 'fairheaven');
 new Car(4, 110, -0.3, 0xecf0f1, false, 'ace');
 new Car(0, 180, 0, 0x27ae60, false, 'asti');
+const town = window.__town;
+const traffic = new TRAF.Traffic({ cars, Car, ensureModel, REAL_KEYS, COLORS, player: () => player, horn: hornSound, say: sayBubble, town });
+const TOWN_SPAWN = (() => { const a = TOWNM.nodePos(4, 2); return { x: a.x - 1.75, z: a.z + 30, yaw: 0 }; })();
+function goTown() { player.repair(); player.place(TOWN_SPAWN.x, TOWN_SPAWN.z, TOWN_SPAWN.yaw); }
+function goLab() { player.repair(); player.place(0, 0, 0); traffic.clear(); }
 // change de modèle (touches 1-4) : la nouvelle voiture prend la place de l'ancienne
 async function switchType(t) {
   await ensureModel(t);
@@ -1590,6 +1636,7 @@ function frame(now) {
   readInput();
   acc += dt * timeScale;
   while (acc >= H) {
+    traffic.update(H);
     for (const c of cars) c.step(H);
     world.step();
     for (const c of cars) c.postStep();
@@ -1607,6 +1654,8 @@ function frame(now) {
     player.dust -= sdt;
     if (Math.random() < 0.7) puff(_v.set((Math.random() - 0.5) * 1.2, 0.35 + Math.random() * 0.35, (Math.random() - 0.4) * 1.4).applyQuaternion(player.mesh.quaternion).add(player.mesh.position), 0xf4f1ea, 0.25, 0.05, 3, 0.12);
   }
+  TOWNM.updateTown(town, traffic.t);
+  updateBubbles(dt);
   updateLoops(player, dt);
   updateCamera(dt);
   hud.spd.innerHTML = `${Math.round(Math.abs(player.speed) * 3.6)} <small>km/h</small>`;
@@ -1618,6 +1667,7 @@ function frame(now) {
 // ---------- menu sandbox (M) ----------
 const menu = document.createElement('div'); menu.id = 'menu';
 menu.innerHTML = `<h2>CRASH LAB — menu</h2>
+<div class="sec">Lieu</div><div class="row"><button id="mTown">Ville (trafic, feux, chantier)</button><button id="mLab">Labo de crash test</button></div>
 <div class="sec">Modèle</div><div class="row" id="mModels"></div>
 <div class="sec">Crash test</div><div class="row" id="mTests"></div>
 <div class="sec">Vitesse : <b id="mSpdV"></b></div><input type="range" id="mSpd" min="10" max="200" step="5">
@@ -1645,6 +1695,8 @@ document.getElementById('mSpd').oninput = e => { testSpeed = +e.target.value; do
 document.getElementById('mGo').onclick = () => { toggleMenu(false); crashTest(testSpeed); };
 document.getElementById('mRep').onclick = () => { toggleMenu(false); dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR' })); };
 document.getElementById('mClr').onclick = () => clearDebris();
+document.getElementById('mTown').onclick = () => { toggleMenu(false); goTown(); };
+document.getElementById('mLab').onclick = () => { toggleMenu(false); goLab(); };
 document.getElementById('mReplay').onclick = () => { toggleMenu(false); startReplay(); };
 document.getElementById('mCar').onclick = () => { toggleMenu(false); dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' })); };
 function toggleMenu(open = !menuOpen) {
@@ -1654,6 +1706,7 @@ function toggleMenu(open = !menuOpen) {
 }
 addEventListener('keydown', e => { if (e.code === 'KeyM') toggleMenu(); });
 
-window.CL = { startReplay, stopReplay, RP, REC, get lastCrash() { return lastCrash; }, renderer, scene, set belt(v) { belt = v; }, get belt() { return belt; }, toggleMenu, get testMode() { return testMode; }, set testMode(v) { testMode = v; }, crashTest, switchType, get player() { return player; }, setSlow(v) { timeScale = v; hud.slow.style.display = v < 1 ? 'block' : 'none'; hud.slow.textContent = `RALENTI ×${v}`; }, cars, free, camera, THREE, get camMode() { return camMode; }, set camMode(v) { camMode = v; hud.cam.textContent = CAM_NAMES[v]; } }; // outil de test
+window.CL = { traffic, town, goTown, goLab, TOWNM, startReplay, stopReplay, RP, REC, get lastCrash() { return lastCrash; }, renderer, scene, set belt(v) { belt = v; }, get belt() { return belt; }, toggleMenu, get testMode() { return testMode; }, set testMode(v) { testMode = v; }, crashTest, switchType, get player() { return player; }, setSlow(v) { timeScale = v; hud.slow.style.display = v < 1 ? 'block' : 'none'; hud.slow.textContent = `RALENTI ×${v}`; }, cars, free, camera, THREE, get camMode() { return camMode; }, set camMode(v) { camMode = v; hud.cam.textContent = CAM_NAMES[v]; } }; // outil de test
+goTown(); // on démarre en ville
 document.getElementById('load').remove();
 requestAnimationFrame(frame);

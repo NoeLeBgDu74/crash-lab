@@ -22,6 +22,9 @@ canvas{display:block}
 #help{position:fixed;right:16px;top:16px;background:rgba(10,14,20,.7);padding:10px 14px;border-radius:10px;font-size:13px;line-height:1.6}
 #shock{position:fixed;left:50%;top:18%;transform:translateX(-50%);font-size:40px;font-weight:900;color:#ff4a3a;text-shadow:0 3px 12px #000;opacity:0;transition:opacity .4s}
 #slow{position:fixed;left:50%;top:16px;transform:translateX(-50%);font-weight:800;color:#7fd0ff;display:none}
+
+.bub{position:fixed;transform:translate(-50%,-100%);background:rgba(255,255,255,.93);color:#111;padding:5px 10px;border-radius:10px;font-size:13px;font-weight:600;max-width:260px;pointer-events:none;display:none;box-shadow:0 2px 8px rgba(0,0,0,.35);z-index:12}
+.bub:after{content:'';position:absolute;left:50%;bottom:-6px;margin-left:-6px;border:6px solid transparent;border-top-color:rgba(255,255,255,.93);border-bottom:0}
 #load{position:fixed;inset:0;display:grid;place-items:center;background:#0d1117;font-size:28px;font-weight:800;letter-spacing:.1em}
 </style>
 </head>
