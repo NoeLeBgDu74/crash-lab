@@ -2,7 +2,8 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
 <title>CRASH LAB</title>
 <script type="importmap">
 { "imports": {
@@ -25,13 +26,26 @@ canvas{display:block}
 
 .bub{position:fixed;transform:translate(-50%,-100%);background:rgba(255,255,255,.93);color:#111;padding:5px 10px;border-radius:10px;font-size:13px;font-weight:600;max-width:260px;pointer-events:none;display:none;box-shadow:0 2px 8px rgba(0,0,0,.35);z-index:12}
 .bub:after{content:'';position:absolute;left:50%;bottom:-6px;margin-left:-6px;border:6px solid transparent;border-top-color:rgba(255,255,255,.93);border-bottom:0}
+html,body{touch-action:none;overscroll-behavior:none}
+#menu{max-height:86vh;overflow:auto}
+#tui .tb{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom));user-select:none;-webkit-user-select:none;touch-action:none;display:grid;place-items:center;font-size:30px;color:#fff;background:rgba(20,24,30,.42);border:2px solid rgba(255,255,255,.35);border-radius:20px;z-index:14}
+#tL{left:calc(14px + env(safe-area-inset-left));width:88px;height:88px}#tR{left:calc(112px + env(safe-area-inset-left));width:88px;height:88px}
+#tBrk{right:calc(112px + env(safe-area-inset-right));width:82px;height:104px;border-color:rgba(255,95,75,.7)!important}#tThr{right:calc(14px + env(safe-area-inset-right));width:88px;height:150px;border-color:rgba(90,255,150,.7)!important}
+#tui .tb.on{background:rgba(255,255,255,.32);transform:scale(.96)}#tui .tb span{font-size:13px;font-weight:800;letter-spacing:.08em}
+#tTop{position:fixed;top:calc(8px + env(safe-area-inset-top));right:calc(8px + env(safe-area-inset-right));display:flex;gap:6px;z-index:14}
+#tui .ts{width:40px;height:40px;display:grid;place-items:center;font-size:19px;background:rgba(20,24,30,.42);border-radius:12px;border:1px solid rgba(255,255,255,.25);user-select:none;touch-action:none}#tui .ts.on{background:rgba(255,255,255,.4)}
+body.touch #help,body.touch #cam,body.touch #test,body.touch #model,body.touch #gT,body.touch .bar{display:none!important}
+body.touch #hud{left:calc(10px + env(safe-area-inset-left));top:calc(8px + env(safe-area-inset-top));bottom:auto;padding:4px 10px;min-width:0;display:flex;gap:10px;align-items:baseline;background:rgba(10,14,20,.42);font-size:12px}
+body.touch #spd{font-size:22px}body.touch #shock{font-size:22px;top:16%}body.touch #rp{bottom:auto;top:52px;width:70vw}body.touch #rp div:last-child{display:none}
+body.touch .bub{font-size:11px;max-width:200px}body.touch #rpHint{top:20%;font-size:12px}
+#rot{display:none}@media (orientation:portrait){body.touch #rot{display:grid;position:fixed;inset:0;place-items:center;background:rgba(10,14,20,.92);z-index:40;font-size:20px;font-weight:700;text-align:center;padding:30px}}
 #load{position:fixed;inset:0;display:grid;place-items:center;background:#0d1117;font-size:28px;font-weight:800;letter-spacing:.1em}
 </style>
 </head>
 <body>
 <div id="load">CRASH LAB…</div>
 <div id="hud"><div id="spd">0 <small>km/h</small></div><div>Dégâts <b id="dmgT">0 %</b></div><div class="bar"><i id="dmgB"></i></div><div id="gT" style="font-size:13px;opacity:.8">Dernier choc : —</div></div>
-<div id="help"><b>CRASH LAB</b> <span style="opacity:.6">(H : masquer)</span><br>ZQSD / flèches : conduire<br>Espace : frein à main<br>R : réparer + replacer<br>1-9 : changer de voiture (vrais modèles)<br>E : poser une voiture devant<br>T : ralenti<br><b>P : replay du dernier crash</b><br><b>M : menu (modèles, crash tests, ralenti)</b><br>L : relancer le crash test (+ / - : vitesse)<br>C : caméra (poursuite / capot / côté / intérieur / libre)<br>Souris (clic maintenu) : tourner autour<br><span style="opacity:.55;font-size:11px">Voitures : « Low poly model » par Daniel Zhabotinsky (Sketchfab), CC-BY 4.0</span></div>
+<div id="help"><b>CRASH LAB</b> <span style="opacity:.6">(H : masquer)</span><br>ZQSD / flèches : conduire<br>Espace : frein à main<br>R : réparer + replacer<br>1-9 : changer de voiture (vrais modèles)<br>E : poser une voiture devant<br>K : klaxon · manette : gâchettes, stick, A frein à main<br>T : ralenti<br><b>P : replay du dernier crash</b><br><b>M : menu (modèles, crash tests, ralenti)</b><br>L : relancer le crash test (+ / - : vitesse)<br>C : caméra (poursuite / capot / côté / intérieur / libre)<br>Souris (clic maintenu) : tourner autour<br><span style="opacity:.55;font-size:11px">Voitures : « Low poly model » par Daniel Zhabotinsky (Sketchfab), CC-BY 4.0</span></div>
 <div id="cam" style="position:fixed;left:16px;top:16px;background:rgba(10,14,20,.7);padding:6px 12px;border-radius:8px;font-size:13px">Caméra : poursuite</div>
 <div id="test" style="position:fixed;left:16px;top:52px;background:rgba(10,14,20,.7);padding:6px 12px;border-radius:8px;font-size:13px">Crash test (L) : Frontal 100 % (mur), 56 km/h</div>
 <div id="model" style="position:fixed;left:16px;top:88px;background:rgba(10,14,20,.7);padding:6px 12px;border-radius:8px;font-size:13px">Modèle : Milano 1995 (compacte) — 1380 kg, 190 ch</div>
@@ -41,6 +55,7 @@ canvas{display:block}
 <div style="height:5px;background:rgba(255,255,255,.15);border-radius:3px;margin:7px 0 5px;overflow:hidden"><i id="rpBar" style="display:block;height:100%;width:0;background:#ff6a4a"></i></div>
 <div style="font-size:12px;opacity:.7">P : quitter · T : vitesse · C : caméra · Espace : pause · ←/→ : avancer/reculer · souris : tourner</div></div>
 <div id="rpHint" style="position:fixed;left:50%;top:28%;transform:translateX(-50%);background:rgba(10,14,20,.75);padding:6px 14px;border-radius:8px;font-weight:700;opacity:0;transition:opacity .4s">P : revoir le crash au ralenti</div>
+<div id="rot">📱↻<br>Tourne ton téléphone<br>en mode paysage</div>
 <div id="shock"></div><div id="slow">RALENTI ×0.25</div>
 <script type="module">
 // charge le jeu (anti-cache) ; réessaie si la connexion locale est coupée

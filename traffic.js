@@ -35,6 +35,10 @@ const LINES = {
   nearMiss: ['Doucement !!', 'Holà !', 'Mais ça va pas ?!', 'Il a failli me tuer…'],
   blocked: ['Allez, avance !', 'C\'est vert là…', 'On va pas y passer la nuit !', 'Bouge !!'],
   redRun: ['Il a grillé le feu !!', 'C\'était rouge !!'],
+  horned: {
+    calme: ["Oui, oui, j'y vais…", "Pardon !"], pressé: ["Klaxonne pas, j'suis pressé aussi !"], nerveux: ["Ça va, ça va !! Tu veux quoi ?!", "Klaxonne encore pour voir !"],
+    distrait: ["Oh ! Pardon, je regardais pas…"], prudent: ["Je vais pas plus vite, c'est limité à 50 !"], âgé: ["Pas la peine de klaxonner, jeune homme !"],
+  },
   phone: ['…oui, oui, je conduis là…', '(regarde son téléphone)', '…attends, je te mets sur haut-parleur…'],
 };
 
@@ -254,6 +258,7 @@ class Brain {
     if (brk > 0.25 && !this.braking) { this.reactT += dt; if (this.reactT < react) { brk = 0; thr = 0; } else this.braking = true; }
     if (brk < 0.05) { this.braking = false; this.reactT = 0; }
     if (vt < 0.3 && v < 1) { brk = 1; inp.handbrake = true; } else inp.handbrake = false;
+    if (this.brakeCheck > 0) { this.brakeCheck -= dt; thr = 0; brk = 1; }
     inp.throttle = thr; inp.brake = brk;
     this.brakeOn = brk > 0.05 || (v < 0.5 && vt < 0.5);
     // clignotant avant de tourner
@@ -357,6 +362,17 @@ export class Traffic {
       const d = b.car.curPos.distanceTo(P.curPos);
       if (d > 300 && !(b.mode === 'chase')) { b.car.dispose(); this.brains.splice(this.brains.indexOf(b), 1); continue; }
       b.update(dt, this.t);
+    }
+  }
+  // le joueur klaxonne : les PNJ devant lui (moins de 35 m) réagissent selon leur caractère
+  onPlayerHorn() {
+    const P = this.player(), pf = new THREE.Vector3(0, 0, 1).applyQuaternion(P.curQuat);
+    for (const b of this.brains) {
+      const rel = b.car.curPos.clone().sub(P.curPos), d = rel.length(); if (d > 35 || rel.dot(pf) < d * 0.5 || b.mode !== 'drive') continue;
+      b.say(LINES.horned[b.p.mood], true); b.phoneT = 0;
+      if (b.p.mood === 'nerveux') { b.anger = Math.min(1, b.anger + 0.35); b.gesture(2.5); if (b.anger > 0.6) { b.brakeCheck = 1.2; } }
+      else if (b.p.mood === 'pressé') { b.honkCd = 0; b.honk(true); b.anger += 0.15; }
+      else b.speedF *= 1.04;
     }
   }
   clear() { for (const b of this.brains) if (this.cars.includes(b.car)) b.car.dispose(); this.brains = []; }

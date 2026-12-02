@@ -1559,14 +1559,82 @@ if (e.code === 'KeyH') { const h = document.getElementById('help'); h.style.disp
 });
 addEventListener('keyup', e => keys[e.code] = false);
 
+// ---------- manette + tactile ----------
+const TOUCH = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+const touchIn = { thr: 0, brk: 0, left: 0, right: 0, hb: false };
+let padPrev = [];
+function pollPad() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  const gp = [...pads].find(p => p && p.connected); if (!gp) return null;
+  const b = i => gp.buttons[i] ? (gp.buttons[i].value || (gp.buttons[i].pressed ? 1 : 0)) : 0;
+  const pressed = i => b(i) > 0.5 && !(padPrev[i] > 0.5);
+  const dz = v => Math.abs(v) < 0.12 ? 0 : (v - Math.sign(v) * 0.12) / 0.88;
+  const out = { thr: b(7), brk: b(6), steer: -dz(gp.axes[0] || 0), hb: b(0) > 0.5, rx: dz(gp.axes[2] || 0), ry: dz(gp.axes[3] || 0) };
+  if (pressed(3)) dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyC' }));       // Y : caméra
+  if (pressed(1)) dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR' }));       // B : réparer
+  if (pressed(2)) playerHorn();                                                       // X : klaxon
+  if (pressed(9)) toggleMenu();                                                        // Start : menu
+  if (pressed(8)) dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP' }));       // Select : replay
+  if (pressed(4)) dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyT' }));       // LB : ralenti
+  if (pressed(5)) dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyL' }));       // RB : crash test
+  padPrev = gp.buttons.map(x => x.value || (x.pressed ? 1 : 0));
+  return out;
+}
+function playerHorn() { hornSound(player.curPos, false); traffic.onPlayerHorn?.(); }
+addEventListener('keydown', e => { if (e.code === 'KeyK' && !e.repeat) playerHorn(); });
+
+function buildTouchUI() {
+  document.body.classList.add('touch');
+  const ui = document.createElement('div'); ui.id = 'tui';
+  ui.innerHTML = `
+  <div class="tb steer" id="tL">◀</div><div class="tb steer" id="tR">▶</div>
+  <div class="tb pedal" id="tBrk"><span>FREIN</span></div><div class="tb pedal gas" id="tThr"><span>GAZ</span></div>
+  <div class="tsmall" id="tTop">
+    <div class="ts" data-k="Space" id="tHB">⛔</div><div class="ts" id="tHorn">📯</div><div class="ts" data-k="KeyC">🎥</div>
+    <div class="ts" data-k="KeyP">⏪</div><div class="ts" data-k="KeyR">🔧</div><div class="ts" id="tMenu">☰</div>
+  </div>`;
+  document.body.appendChild(ui);
+  const hold = (id, on, off) => { const el = document.getElementById(id);
+    el.addEventListener('pointerdown', e => { e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch (_) {} el.classList.add('on'); on(e, el); });
+    const up = e => { el.classList.remove('on'); off(e, el); }; el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    el.addEventListener('pointermove', e => { if (el.classList.contains('on')) on(e, el); });
+  };
+  // pédales progressives : plus on appuie haut sur la pédale, plus c'est fort
+  const pedal = (e, el) => { const r = el.getBoundingClientRect(); return THREE.MathUtils.clamp(0.35 + (r.bottom - e.clientY) / r.height, 0.35, 1); };
+  hold('tThr', (e, el) => touchIn.thr = pedal(e, el), () => touchIn.thr = 0);
+  hold('tBrk', (e, el) => touchIn.brk = pedal(e, el), () => touchIn.brk = 0);
+  hold('tL', () => touchIn.left = 1, () => touchIn.left = 0);
+  hold('tR', () => touchIn.right = 1, () => touchIn.right = 0);
+  hold('tHB', () => touchIn.hb = true, () => touchIn.hb = false);
+  document.getElementById('tHorn').addEventListener('pointerdown', e => { e.preventDefault(); playerHorn(); });
+  document.getElementById('tMenu').addEventListener('pointerdown', e => { e.preventDefault(); toggleMenu(); });
+  for (const el of ui.querySelectorAll('.ts[data-k]')) if (el.id !== 'tHB') el.addEventListener('pointerdown', e => { e.preventDefault(); dispatchEvent(new KeyboardEvent('keydown', { code: el.dataset.k })); });
+  // glisser sur l'écran (hors boutons) : tourner la caméra
+  let last = null;
+  renderer.domElement.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') last = { x: e.clientX, y: e.clientY, id: e.pointerId }; });
+  renderer.domElement.addEventListener('pointermove', e => {
+    if (!last || e.pointerId !== last.id) return; const dx = e.clientX - last.x, dy = e.clientY - last.y; last.x = e.clientX; last.y = e.clientY;
+    if (RP.on) RP.yaw -= dx * 0.008; else if (camMode === 4) { free.yaw -= dx * 0.005; free.pitch = THREE.MathUtils.clamp(free.pitch - dy * 0.005, -1.5, 1.5); }
+    else { orbit.yaw -= dx * 0.008; orbit.pitch = THREE.MathUtils.clamp(orbit.pitch + dy * 0.005, -0.1, 1.3); orbit.t = 3; }
+  });
+  renderer.domElement.addEventListener('pointerup', () => last = null);
+}
+if (TOUCH) buildTouchUI();
+let steerTouch = 0;
+
 function readInput() {
   const k = c => keys[c] ? 1 : 0;
   const i = player.input;
   if (camMode === 4) { i.throttle = 0; i.brake = 0; i.steer = 0; i.handbrake = false; return; } // la caméra libre prend le clavier
-  i.throttle = Math.max(k('KeyW'), k('KeyZ'), k('ArrowUp'));
-  i.brake = Math.max(k('KeyS'), k('ArrowDown'));
-  i.steer = Math.max(k('KeyA'), k('KeyQ'), k('ArrowLeft')) - Math.max(k('KeyD'), k('ArrowRight'));
-  i.handbrake = !!keys.Space;
+  const pad = pollPad();
+  const ts = touchIn.left - touchIn.right; steerTouch += THREE.MathUtils.clamp(ts - steerTouch, -0.09, 0.09); // volant tactile progressif
+  if (!ts && Math.abs(steerTouch) < 0.1) steerTouch = 0;
+  const kSteer = Math.max(k('KeyA'), k('KeyQ'), k('ArrowLeft')) - Math.max(k('KeyD'), k('ArrowRight'));
+  i.throttle = Math.max(k('KeyW'), k('KeyZ'), k('ArrowUp'), pad ? pad.thr : 0, touchIn.thr);
+  i.brake = Math.max(k('KeyS'), k('ArrowDown'), pad ? pad.brk : 0, touchIn.brk);
+  i.steer = kSteer || (pad && pad.steer) || steerTouch;
+  i.handbrake = !!keys.Space || (pad && pad.hb) || touchIn.hb;
+  if (pad && (pad.rx || pad.ry)) { orbit.yaw -= pad.rx * 0.06; orbit.pitch = THREE.MathUtils.clamp(orbit.pitch + pad.ry * 0.03, -0.1, 1.3); orbit.t = 2; }
 }
 
 // caméra
